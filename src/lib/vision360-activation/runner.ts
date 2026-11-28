@@ -5,6 +5,7 @@ import {normalizeQualitativeAnalysis,QUALITATIVE_ANALYSIS_VERSION} from '../clic
 import {redactText} from '../cx360-diagnostics.ts'
 import {buildQualitativePrompt} from './prompt.ts'
 import {withModelFallback} from './model-fallback.ts'
+import {openaiStructuredReading} from './openai-provider.ts'
 
 export const record=(v:unknown):Record<string,unknown>=>v!==null&&typeof v==='object'&&!Array.isArray(v)?v as Record<string,unknown>:{}
 const text=(v:unknown)=>typeof v==='string'?v:''
@@ -221,10 +222,20 @@ export async function runActivation(options:{ids:readonly string[];allowlist:rea
    const generated=(Array.isArray(parts)?parts:[]).map(record).filter(p=>!p.thought).map(p=>text(p.text)).join('')
    return validateAnalysis(hydrateEvidenceReferences(JSON.parse(generated),evidence.prepared),evidence.prepared,work.satisfaction_label)
    }
+   const secondaryModel=e.OPENAI_VISION360_MODEL?.trim(),secondaryKey=e.OPENAI_API_KEY?.trim()
+   const secondary=e.OPENAI_VISION360_FALLBACK_ENABLED==='true'&&secondaryModel&&secondaryKey&&/^[-a-zA-Z0-9.]{1,100}$/.test(secondaryModel)?{model:secondaryModel,run:async(selectedModel:string)=>{
+    const evaluateOpenAI=async(pass:number)=>{
+     const remaining=providerDeadline-Date.now()
+     if(remaining<=0)throw Error('provider_timeout')
+     const raw=await openaiStructuredReading({key:secondaryKey,model:selectedModel,prompt:prompt+'\nLeitura independente '+pass+'. CATÁLOGO DE EVIDÊNCIAS: '+JSON.stringify(catalogue)+'. Em evidence_refs selecione somente {reference_id,scope} do catálogo; o servidor resolverá as citações. Mantenha as limitações da leitura parcial.',schema,fetchImpl:fetcher,timeoutMs:Math.min(60000,remaining)})
+     return validateAnalysis(hydrateEvidenceReferences(raw,evidence.prepared),evidence.prepared,work.satisfaction_label)
+    }
+    return {first:await evaluateOpenAI(1),second:await evaluateOpenAI(2)}
+   }}:undefined
    const selected=await withModelFallback(model,async selectedModel=>{
     const first=await evaluate(1,selectedModel),second=await evaluate(2,selectedModel)
     return {first,second}
-   },error=>(error instanceof ProviderFailure&&[404,500,502,503,504].includes(error.diagnostic.http_status))||(error instanceof Error&&error.name==='TimeoutError'))
+   },error=>(error instanceof ProviderFailure&&[404,500,502,503,504].includes(error.diagnostic.http_status))||(error instanceof Error&&error.name==='TimeoutError'),secondary)
    const {first,second}=selected.value
 
    const analysis=combineReadings(first,second)
@@ -234,7 +245,7 @@ export async function runActivation(options:{ids:readonly string[];allowlist:rea
    const hash=createHash('sha256').update(transcript).digest('hex')
    if(!await options.store.finish(work,{...analysis,_source_coverage:evidence.coverage,_model_attempts:selected.attempts},selected.model,hash,transcript.length))throw Error('result_not_saved')
    results.push({ticket_id:id,status:'done',exclusion_eligible:false})
-  }catch(error){const code=error instanceof Error&&error.name==='TimeoutError'?'provider_timeout':error instanceof SyntaxError?'provider_invalid_json':error instanceof Error&&/^(evidence_reference_invalid|own_public_evidence_required|source_changed|result_not_saved|source_unavailable|provider_http_\d{3}|provider_unavailable|provider_incomplete|provider_timeout|partial_coverage_fault_language|partial_coverage_development_judgment|partial_coverage_human_judgment)$/.test(error.message)?error.message:'activation_error';await options.store.fail(work,code);results.push({ticket_id:id,status:'failed',error_code:code,...(error instanceof ProviderFailure?{provider_error:error.diagnostic}:{}),...(error instanceof EvidenceReferenceFailure?{evidence_error:error.diagnostic}:{})})}
+  }catch(error){const code=error instanceof Error&&error.name==='TimeoutError'?'provider_timeout':error instanceof SyntaxError?'provider_invalid_json':error instanceof Error&&/^(evidence_reference_invalid|own_public_evidence_required|source_changed|result_not_saved|source_unavailable|provider_http_\d{3}|openai_http_\d{3}|openai_incomplete|openai_refusal|provider_unavailable|provider_incomplete|provider_timeout|partial_coverage_fault_language|partial_coverage_development_judgment|partial_coverage_human_judgment)$/.test(error.message)?error.message:'activation_error';await options.store.fail(work,code);results.push({ticket_id:id,status:'failed',error_code:code,...(error instanceof ProviderFailure?{provider_error:error.diagnostic}:{}),...(error instanceof EvidenceReferenceFailure?{evidence_error:error.diagnostic}:{})})}
  }
  return {results,csat_changed:false}
 }
