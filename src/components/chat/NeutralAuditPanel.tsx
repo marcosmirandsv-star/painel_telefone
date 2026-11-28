@@ -6,7 +6,8 @@ import {supabase} from '@/lib/supabase'
 type Case = {
  ticket_id:string; ticket_number:string; analyst_id:string; analyst_name:string; team_name?:string; date:string;
  cause:string; status:string; excluded:boolean; explanation:string;
- evidence:string[]; reviewed_at?:string|null;
+ evidence:string[]; reviewed_at?:string|null; source_hash:string;can_decide:boolean;management_decision?:string|null;
+ gaps?:string[];cx_observations?:Record<string,{status:string;quote?:string|null}>|null;
 }
 type ResponseData = {
  items:Case[];
@@ -39,6 +40,25 @@ export default function NeutralAuditPanel({
  const [transcript,setTranscript]=useState('')
  const [transcriptError,setTranscriptError]=useState('')
  const [transcriptLoading,setTranscriptLoading]=useState(false)
+ const [decisionError,setDecisionError]=useState('')
+ const [decisionBusy,setDecisionBusy]=useState<string|null>(null)
+ const [reason,setReason]=useState<Record<string,string>>({})
+ const [choices,setChoices]=useState<Record<string,string>>({})
+ async function decide(item:Case){
+  const choice=choices[item.ticket_id]||''
+  const explanation=reason[item.ticket_id]?.trim()||''
+  if(explanation.length<30||!['exclude_system','exclude_external','retain'].includes(choice)){setDecisionError('Escolha uma decisão e escreva pelo menos 30 caracteres explicando a evidência conferida.');return}
+  setDecisionBusy(item.ticket_id);setDecisionError('')
+  try{
+   const {data:{session}}=await supabase.auth.getSession()
+   if(!session)throw Error('Sessão expirada.')
+   const response=await fetch('/api/clickdesk/neutral-decision',{method:'POST',headers:{Authorization:'Bearer '+session.access_token,'Content-Type':'application/json'},body:JSON.stringify({ticket_id:item.ticket_id,source_hash:item.source_hash,decision:choice,reason:explanation})})
+   const body=await response.json()
+   if(!response.ok)throw Error(body.erro||body.error||'Decisão não registrada.')
+   setRefresh(value=>value+1)
+  }catch(cause){setDecisionError(cause instanceof Error?cause.message:'Decisão não registrada.')}
+  finally{setDecisionBusy(null)}
+ }
  async function toggleTranscript(item:Case) {
   if(openTranscript===item.ticket_id){setOpenTranscript(null);return}
   setOpenTranscript(item.ticket_id)
@@ -132,7 +152,7 @@ export default function NeutralAuditPanel({
    <div className="mt-4 grid gap-3 md:grid-cols-2">
     {[
      ['1. Autoria e histórico','Confirmar o último atendente humano, data, transferências e etapas anteriores com a IA.'],
-     ['2. Qualidade de CX','Avaliar acolhimento, entendimento, clareza, diligência, continuidade, esforço do cliente e encerramento.'],
+    ['2. Qualidade de CX','Avaliar empatia, educação, clareza e condução do atendimento com trechos atribuídos ao analista.'],
      ['3. Desfecho e responsabilidade','Identificar o resultado comprovado e separar falhas humanas, problemas de sistema, causas mistas e fatores externos.'],
      ['4. Evidência e orientação','Citar o que a conversa realmente mostra, declarar os limites e propor uma melhoria prática para o analista e a gestão.'],
     ].map(([title,description])=><div key={title} className="rounded-lg border border-white/10 bg-slate-900/50 p-3">
@@ -143,12 +163,12 @@ export default function NeutralAuditPanel({
    <p className="mt-4 text-sm leading-6 text-slate-300">
     <strong>Regra do CSAT:</strong> falha humana ou causa mista mantém a nota no cálculo.
     Fator externo comprovado, sem falha humana atribuível, pode sair apenas do CSAT
-    ajustado. Inconclusivo permanece até a confirmação. A nota original continua registrada
+    ajustado após decisão registrada pela gestão. Inconclusivo permanece até a confirmação. A nota original continua registrada
     e conta na quantidade de avaliações recebidas.
    </p>
    <p className="mt-2 text-xs leading-6 text-amber-100">
     A falta de prova de erro do analista não comprova uma causa externa.
-    Nenhuma ação desta tela altera o CSAT ou aprova automaticamente um parecer.
+    A gestão deve conferir a conversa e justificar toda exclusão; a nota original não é apagada.
    </p>
   </details>
   {data?.alerts.map((alert,index)=><div role="status" key={index}
@@ -158,6 +178,7 @@ export default function NeutralAuditPanel({
   {error&&<div role="alert" className="rounded-lg border border-rose-300/20 bg-rose-300/5 p-4 text-sm text-rose-100">
    {error} <button type="button" className="small-button ml-2" onClick={()=>setRefresh(value=>value+1)}>Tentar novamente</button>
   </div>}
+  {decisionError&&<p role="alert" className="rounded-lg border border-rose-300/20 p-3 text-sm text-rose-100">{decisionError}</p>}
   {loading&&!data&&<p role="status" className="rounded-lg border border-white/10 p-4 text-sm text-slate-400">Consultando a lista de tickets...</p>}
   {data&&<section className="rounded-xl border border-white/10 bg-slate-950/25 p-4">
    <div className="flex flex-wrap items-center justify-between gap-3">
@@ -214,7 +235,7 @@ export default function NeutralAuditPanel({
         ?causeLabels[item.cause]||'Causa verificada':'Ainda não existe causa comprovada'}</p></div>
       <div><span className="text-xs text-slate-500">Tratamento no CSAT</span>
        <p className="text-slate-200">{decision(item)}</p></div>
-      {item.status==='verified'?<>
+      {(item.status==='verified'||item.status==='needs_review')?<>
        <div><strong className="text-slate-100">Parecer registrado</strong>
         <p className="mt-1 leading-6 text-slate-300">{item.explanation}</p></div>
        <div><strong className="text-slate-100">Evidências</strong>
@@ -222,10 +243,22 @@ export default function NeutralAuditPanel({
          <blockquote key={index} className="mt-2 border-l border-cyan-300/30 pl-3 text-xs leading-6 text-slate-300">{quote}</blockquote>):
          <p className="mt-1 text-amber-100">Não há trechos anexados ao parecer. A gestão deve conferir antes de utilizá-lo.</p>}
        </div>
+       {item.cx_observations&&<div><strong className="text-slate-100">Quatro critérios de CX</strong>
+        {Object.entries(item.cx_observations).map(([key,value])=><p key={key} className="mt-1 text-xs text-slate-300">{({empathy:'Empatia',courtesy:'Educação',clarity:'Clareza',service:'Condução'} as Record<string,string>)[key]||key}: {value.status==='concern'?'Preocupação com evidência':value.status==='adequate'?'Adequado':'Não conclusivo'}{value.quote?' · “'+value.quote+'”':''}</p>)}
+       </div>}
+       {Boolean(item.gaps?.length)&&<p className="text-xs text-amber-100">Limites da fonte: {item.gaps?.join(', ')}</p>}
       </>:<p className="rounded-lg border border-amber-300/15 bg-amber-300/5 p-3 text-xs leading-6 text-amber-100">
        Ticket identificado na avaliação oficial, mas ainda sem análise de CX concluída.
        Não há justificativa para exclusão automática do CSAT.
       </p>}
+      {item.can_decide&&<div className="space-y-2 rounded-lg border border-cyan-300/20 p-3">
+       <strong className="text-sm text-cyan-100">Decisão da gestão após conferir a conversa</strong>
+       <select aria-label={'Decisão do ticket '+item.ticket_number} className="form-input w-full" value={choices[item.ticket_id]||''} onChange={event=>setChoices(values=>({...values,[item.ticket_id]:event.target.value}))}>
+        <option value="">Selecione</option><option value="retain">Manter a nota no CSAT</option><option value="exclude_system">Retirar do CSAT ajustado: sistema</option><option value="exclude_external">Retirar do CSAT ajustado: fator externo</option>
+       </select>
+       <textarea aria-label={'Justificativa do ticket '+item.ticket_number} className="form-input w-full" rows={3} maxLength={2000} value={reason[item.ticket_id]||''} onChange={event=>setReason(values=>({...values,[item.ticket_id]:event.target.value}))} placeholder="Descreva o que conferiu na conversa e por que a contribuição humana foi ou não comprovada."/>
+       <button type="button" className="small-button" disabled={decisionBusy!==null} onClick={()=>void decide(item)}>{decisionBusy===item.ticket_id?'Registrando...':'Registrar decisão'}</button>
+      </div>}
      </div>
     </details>)}
     {!items.length&&<p className="p-3 text-sm text-slate-400">Nenhum ticket encontrado neste filtro.</p>}
