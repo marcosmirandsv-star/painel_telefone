@@ -98,7 +98,9 @@ export type PilotAssessment = {
   exclusion_eligible: false
   pattern: 'none'
   validation_errors: string[]
+  cx_observations: Record<'empathy'|'courtesy'|'clarity'|'service', {status:'adequate'|'concern'|'unknown';message_id:string|null;quote:string|null}>
 }
+const criteria=['empathy','courtesy','clarity','service'] as const
 
 export function validatePilotAssessment(input: unknown, prepared: PreparedEvidence): PilotAssessment {
   const raw = record(input)
@@ -115,6 +117,16 @@ export function validatePilotAssessment(input: unknown, prepared: PreparedEviden
   if (rawEvidence.length > 3 || requestedCause !== 'inconclusive' && rawEvidence.length === 0) errors.push('evidence_count_invalid')
   const seen = new Set<string>()
   let ownPublicEvidence = false
+  const cx = record(raw.cx_observations)
+  const cx_observations = {} as PilotAssessment['cx_observations']
+  for(const criterion of criteria){
+    const observation=record(cx[criterion]),status=observation.status
+    const messageId=string(observation.message_id),quote=string(observation.quote)
+    const own=prepared.messages.find(m=>m.id===messageId&&m.visibility==='public'&&['agent','human'].includes(m.authorType)&&identity(m.authorName)===identity(prepared.analystName))
+    if(!['adequate','concern','unknown'].includes(String(status)))errors.push('cx_'+criterion+'_missing')
+    if(status!=='unknown'&&(!own||quote.length<12||quote.length>300||!own.text.includes(quote)))errors.push('cx_'+criterion+'_evidence_invalid')
+    cx_observations[criterion]={status:status==='adequate'||status==='concern'?status:'unknown',message_id:own?.id??null,quote:own&&own.text.includes(quote)?quote:null}
+  }
   for (const value of rawEvidence) {
     const item = record(value), messageId = string(item.message_id), quote = string(item.quote)
     const message = prepared.messages.find(m => m.id === messageId)
@@ -128,13 +140,14 @@ export function validatePilotAssessment(input: unknown, prepared: PreparedEviden
   const human = typeof raw.human_contribution === 'boolean' ? raw.human_contribution : null
   if (['human', 'mixed'].includes(requestedCause) && (!ownPublicEvidence || human !== true)) errors.push('own_public_evidence_required')
   if (['system', 'other_external'].includes(requestedCause) && human !== false) errors.push('human_contribution_invalid')
+  if (['system', 'other_external'].includes(requestedCause) && criteria.some(key=>cx_observations[key].status==='concern')) errors.push('human_concern_conflicts_external')
   if (requestedCause !== 'inconclusive' && confidence !== 'high') errors.push('confidence_insufficient')
   return {
     cause: errors.length ? 'inconclusive' : requestedCause,
     confidence: errors.length ? 'low' : confidence,
     explanation: explanation.slice(0, 1500), evidences,
     human_contribution: human, exclusion_eligible: false, pattern: 'none',
-    validation_errors: [...new Set(errors)],
+    validation_errors: [...new Set(errors)],cx_observations,
   }
 }
 

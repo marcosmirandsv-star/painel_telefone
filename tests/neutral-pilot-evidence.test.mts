@@ -6,7 +6,8 @@ const own = {id:'1',created_at:'2026-11-14T10:19:00-03:00',author:{name:'Thiago 
 const other = {...own,id:'2',author:{name:'Outra Pessoa',type:'agent'},body:'Foi confirmada uma indisponibilidade na integração fiscal.'}
 const args = {messages:[own,other],ratedAt:'2026-11-14T13:20:00Z',analystName:'Thiago Reis',historyComplete:true}
 const prepared = preparePilotEvidence(args)
-const human = {cause:'human',confidence:'high',human_contribution:true,explanation:'A leitura deve se apoiar em uma conduta explícita e contextualizada.',evidences:[{message_id:'1',quote:own.body}]}
+const cx_observations={empathy:{status:'adequate',message_id:'1',quote:own.body},courtesy:{status:'adequate',message_id:'1',quote:own.body},clarity:{status:'adequate',message_id:'1',quote:own.body},service:{status:'adequate',message_id:'1',quote:own.body}}
+const human = {cause:'human',confidence:'high',human_contribution:true,explanation:'A leitura deve se apoiar em uma conduta explícita e contextualizada.',evidences:[{message_id:'1',quote:own.body}],cx_observations}
 const system = {...human,cause:'system',human_contribution:false,evidences:[{message_id:'2',quote:other.body}]}
 
 test('valid complete evidence enables caller and converts dates',()=>{
@@ -66,5 +67,11 @@ test('disagreement, low confidence, and malformed response remain inconclusive',
   assert.equal(validatePilotAssessment({...human,confidence:'low'},prepared).cause,'inconclusive')
   assert.equal(validatePilotAssessment(null,prepared).cause,'inconclusive')
   assert.equal(validatePilotAssessment(human,{...prepared,ready:false}).cause,'inconclusive')
+})
+test('four CX premises require literal public evidence for any asserted observation',()=>{
+ assert.equal(validatePilotAssessment(system,prepared).cause,'system')
+ assert.equal(validatePilotAssessment({...system,cx_observations:{...cx_observations,clarity:{status:'concern',message_id:'2',quote:other.body}}},prepared).cause,'inconclusive')
+ assert.equal(validatePilotAssessment({...system,cx_observations:{...cx_observations,clarity:{status:'concern',message_id:'1',quote:own.body}}},prepared).cause,'inconclusive')
+ assert.equal(validatePilotAssessment({...system,cx_observations:{}},prepared).cause,'inconclusive')
 })
 
