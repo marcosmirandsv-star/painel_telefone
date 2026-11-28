@@ -25,13 +25,13 @@ async function officialGET(request: Request) {
     const [legacy, verified, daily, snapshots, sync, lastGood] = await Promise.all([
       admin.from('clickdesk_chat_attendances').select('id', { count: 'exact', head: true }),
       admin.from('clickdesk_chat_verified_contributions').select('ticket_id', { count: 'exact', head: true }),
-      admin.from('clickdesk_chat_daily_metrics').select('occurred_date').order('occurred_date', { ascending: false }).limit(1),
+      admin.from('clickdesk_chat_daily_resolutions').select('resolved_date').order('resolved_date', { ascending: false }).limit(1),
       admin.from('clickdesk_chat_report_snapshots').select('captured_at,period_date,department_id,report_created,human_answered').order('captured_at', { ascending: false }).limit(2),
       admin.from('clickdesk_chat_sync_runs').select('finished_at,status,rows_received,rows_upserted,period_start,period_end,error_message').order('started_at', { ascending: false }).limit(1),
       admin.from('clickdesk_chat_sync_runs').select('finished_at,rows_upserted').gt('rows_upserted',0).order('finished_at', { ascending: false }).limit(1),
     ])
     if (legacy.error || verified.error || daily.error || snapshots.error || sync.error || lastGood.error) {
-      throw new ApiError(503, 'Fontes de monitoramento indisponíveis na homologação.')
+      throw new ApiError(503, 'Fontes de monitoramento indisponíveis.')
     }
     stage = 'completed'
     const latest = sync.data?.[0] ?? null
@@ -45,7 +45,7 @@ async function officialGET(request: Request) {
       sources: {
         legacy_candidates: legacy.count,
         verified_participations: verified.count,
-        last_legacy_daily_date: daily.data?.[0]?.occurred_date ?? null,
+        last_daily_resolution_date: daily.data?.[0]?.resolved_date ?? null,
         last_human_sync_with_rows: lastGood.data?.[0]?.finished_at ?? null,
         last_sync: latest ? {
           finished_at: latest.finished_at,
