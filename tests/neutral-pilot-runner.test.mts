@@ -8,10 +8,15 @@ test('explicit complete pagination covers detail messages and attachments',async
  const history=await readCompleteHistory('1098085',async path=>path.includes('/messages?')?page([message]):path.includes('/events?')?page([]):{id:'1098085',updated_at:'2026-11-17T20:00:00Z',messages:[message]})
  assert.equal(history.complete,true)
 })
-test('short page without pagination is not complete',async()=>{
- const history=await readCompleteHistory('1098085',async path=>path.includes('?')?[message]:{id:'1098085',updated_at:'2026-11-17T20:00:00Z',messages:[message]})
- assert.equal(history.complete,false);assert.ok(history.gaps.includes('messages_pagination_unverified'))
+test('matching unpaginated snapshots and ticket detail can be read',async()=>{
+ const history=await readCompleteHistory('1098085',async path=>path.includes('/messages?')?[message]:path.includes('/events?')?[]:{id:'1098085',updated_at:'2026-11-17T20:00:00Z',messages:[message]})
+ assert.equal(history.complete,true)
  assert.equal(history.messages.length,1)
+})
+test('unpaginated snapshots that differ from ticket detail remain a gap',async()=>{
+ const history=await readCompleteHistory('1098085',async path=>path.includes('/messages?')?[message]:path.includes('/events?')?[]:{id:'1098085',updated_at:'2026-11-17T20:00:00Z',messages:[]})
+ assert.equal(history.complete,false)
+ assert.ok(history.gaps.includes('detail_messages_not_covered'))
 })
 
 test('format summaries expose structure and numeric pagination only',()=>{
@@ -63,7 +68,7 @@ test('complete history makes exactly two independent provider calls and never ex
  let provider=0,detailReads=0
  const result=await runPilot({env,ticketIds:['1098085'],fetchImpl:(async input=>{
   const url=String(input)
-  if(url.includes('googleapis')){provider++;return Response.json({candidates:[{finishReason:'STOP',content:{parts:[{text:JSON.stringify({cause:'system',confidence:'high',explanation:'A mensagem pública descreve indisponibilidade concreta do sistema.',human_contribution:false,evidences:[{message_id:'1',quote:message.body}]})}]}}]})}
+  if(url.includes('googleapis')){provider++;return Response.json({candidates:[{finishReason:'STOP',content:{parts:[{text:JSON.stringify({cause:'system',confidence:'high',explanation:'A mensagem pública descreve indisponibilidade concreta do sistema.',human_contribution:false,evidences:[{message_id:'1',quote:message.body}],cx_observations:Object.fromEntries(['empathy','courtesy','clarity','service'].map(key=>[key,{status:'adequate',message_id:'1',quote:message.body}]))})}]}}]})}
   if(!url.includes('?'))detailReads++
   return Response.json(url.includes('/messages?')?page([message]):url.includes('/events?')?page([]):{id:'1098085',updated_at:'2026-11-17T20:00:00Z',messages:[message]})
  }) as typeof fetch})
