@@ -6,7 +6,7 @@ import { decodeMcp, validEvents } from './mcp-event-fallback.js'
 const HOMO = 'qmetbydkepfdgfqkdkai.supabase.co'
 const BASE = 'https://api.desk.click.app/api/v1'
 const MAX_BATCH = 128
-export type Person = { id: string; name: string; team_id: string; csat_goal?: number }
+export type Person = { id: string; name: string; team_id: string; csat_goal?: number; clickdesk_ids?: string[] }
 export type RecordValue = Record<string, unknown>
 export const object = (x: unknown): RecordValue => x && typeof x === 'object' && !Array.isArray(x) ? x as RecordValue : {}
 export const text = (x: unknown): string => typeof x === 'string' || typeof x === 'number' ? String(x) : ''
@@ -29,7 +29,7 @@ export function finalHumanTicket(id: string, messages: unknown[], events: unknow
   const identities = new Map<string, string>()
   for (const item of messages.map(object)) {
     const key = text(item.id)
-    const signature = JSON.stringify([item.author,item.author_type,item.created_at,item.timestamp,item.visibility])
+    const signature = JSON.stringify([item.author,item.author_user_id,item.author_type,item.created_at,item.timestamp,item.visibility])
     if (key && identities.has(key) && identities.get(key) !== signature) return pending('message_id_conflict')
     if (key) identities.set(key, signature)
   }
@@ -47,7 +47,13 @@ export function finalHumanTicket(id: string, messages: unknown[], events: unknow
   const author = (m: RecordValue) => text(object(m.author).name || m.author_name || (typeof m.author === 'string' ? m.author : ''))
   const names = [...new Set(latest.map(m => normalize(author(m))))]
   if (names.length !== 1 || !names[0]) return pending('final_author_ambiguous')
-  const found = people.filter(p => normalize(p.name) === names[0])
+  const ids = [...new Set(latest.map(m=>text(m.author_user_id)).filter(Boolean))]
+  if(ids.length>1)return pending('final_author_ambiguous')
+  const byName=people.filter(p=>normalize(p.name)===names[0])
+  const byId=ids.length?people.filter(p=>p.clickdesk_ids?.includes(ids[0])):[]
+  if(byId.length && byName.some(p=>p.id!==byId[0].id))return pending('final_author_identity_conflict')
+  if(ids.length && !byId.length && byName.some(p=>p.clickdesk_ids?.length))return pending('final_author_identity_conflict')
+  const found=byId.length?byId:byName
   if (found.length !== 1) return pending('final_author_not_in_eligible_registry')
   const person = found[0]
   if (apprentice(person.name)) return pending('final_author_apprentice')
@@ -236,7 +242,7 @@ Deno.serve(async(req:Request)=>{
   if(!key||!account)return Response.json({error:'clickdesk_config_unavailable'},{status:503})
   let body:Record<string,unknown>={}
   try{const v:unknown=await req.json();body=object(v)}catch{return Response.json({error:'invalid_body'},{status:400})}
-  if(Object.keys(body).some(k=>!['dry_run','commit_verified','limit','refresh_existing','target_start','target_end','retry_history_exceptions'].includes(k)))
+  if(Object.keys(body).some(k=>!['dry_run','commit_verified','limit','refresh_existing','target_start','target_end','retry_history_exceptions','ticket_ids'].includes(k)))
     return Response.json({error:'unsupported_parameter'},{status:400})
   const dry=body.dry_run!==false
   if(!dry && body.commit_verified!==true)return Response.json({error:'commit_verified_required'},{status:403})
@@ -257,16 +263,23 @@ Deno.serve(async(req:Request)=>{
     return Response.json({error:'invalid_target_date_window'},{status:400})
   // Never allow a scoped recovery job to refresh historical audited credits.
   if(targeted&&refresh)return Response.json({error:'scoped_refresh_not_supported'},{status:400})
+  const ids=body.ticket_ids
+  if(ids!==undefined&&(!targeted||refresh||body.retry_history_exceptions===true||!Array.isArray(ids)||!ids.length||ids.length>batch||ids.some((id:unknown)=>typeof id!=='string'||!/^\d{1,25}$/.test(id))||new Set(ids).size!==ids.length))return Response.json({error:'invalid_ticket_ids'},{status:400})
   try {
     if(!dry)await admin.from('clickdesk_reconciliation_health').upsert({singleton:true,status:'running',last_started_at:new Date().toISOString(),error_code:null})
-    const [selection,roster]=await Promise.all([
+    const [selection,roster,registry,explicit,existing]=await Promise.all([
       body.retry_history_exceptions===true ? admin.rpc('get_clickdesk_reconciliation_exceptions',{p_limit:batch}) : admin.rpc('get_clickdesk_reconciliation_batch',{p_limit:batch,p_refresh:refresh,p_start:targeted?targetStart:null,p_end:targeted?targetEnd:null}),
       admin.from('chat_analysts').select('id,name,team_id,csat_goal'),
+      admin.from('clickdesk_official_owner_registry').select('clickdesk_owner_id,source_owner_name').eq('source_scope','suporte_erp_fiscal').eq('active',true),
+      ids?admin.from('clickdesk_period_inventory_candidates').select('ticket_id,source_updated_at').eq('period_key',targetStart.slice(0,7)).in('ticket_id',ids):null,
+      ids?admin.from('clickdesk_final_ticket_ledger').select('ticket_id').in('ticket_id',ids):null,
     ])
     if(selection.error||!selection.data)throw Error('candidate_source_unavailable_sql_batch')
-    if(roster.error)throw Error('roster_unavailable')
-    const people:Person[]=(roster.data??[]).map((p:any)=>({id:p.id,name:p.name,team_id:p.team_id,csat_goal:Number(p.csat_goal)}))
-    const candidates:Candidate[]=selection.data.candidates??[]
+    if(roster.error||registry.error)throw Error('roster_unavailable')
+    if(explicit?.error||existing?.error)throw Error('candidate_source_unavailable_explicit')
+    const people:Person[]=(roster.data??[]).map((p:any)=>({id:p.id,name:p.name,team_id:p.team_id,csat_goal:Number(p.csat_goal),clickdesk_ids:(registry.data??[]).filter((r:any)=>normalize(r.source_owner_name)===normalize(p.name)).map((r:any)=>text(r.clickdesk_owner_id))}))
+    const known=new Set((existing?.data??[]).map((r:any)=>r.ticket_id))
+    const candidates:Candidate[]=ids?(explicit?.data??[]).filter((r:any)=>!known.has(r.ticket_id)).map((r:any)=>({id:r.ticket_id,version:r.source_updated_at,sourceDay:targetStart,origin:'inventory'})):selection.data.candidates??[]
     const candidateCount=Number(selection.data.candidate_count)
     const backlogBefore=Number(selection.data.backlog_before)
     const scopedCount=selection.data.discovered_in_target_period
@@ -283,6 +296,10 @@ Deno.serve(async(req:Request)=>{
             return clickdeskGet(path,key,account)
           })
           const row=finalHumanTicket(candidate.id,evidence.messages,evidence.events,evidence.ticket,people,evidence.complete)
+          if(ids&&(!row.confirmed||!row.occurred_date||row.occurred_date<targetStart||row.occurred_date>targetEnd)){
+            results[index]={...row,confirmed:false,reason:row.confirmed?'outside_target_day':row.reason,version:candidate.version}
+            continue
+          }
           results[index]={...row,version:candidate.version}
           if(row.reason==='final_author_ambiguous'){
             const at=provenOutsidePeriodAt(evidence.messages,evidence.complete,businessDate(new Date().toISOString()).slice(0,7)+'-01')
@@ -333,12 +350,12 @@ Deno.serve(async(req:Request)=>{
           area:x.area,satisfaction_label:x.satisfaction_label,rating_timestamp_warning:x.rating_timestamp_warning,
           evidence_source:'clickdesk_incremental_edge',evidence_version:x.version,
           verified_at:now,updated_at:now}))
-        const result=await admin.from('clickdesk_final_ticket_ledger').upsert(rows,{onConflict:'ticket_id'})
+        const result=await admin.from('clickdesk_final_ticket_ledger').upsert(rows,{onConflict:'ticket_id',ignoreDuplicates:Boolean(ids)})
         if(result.error)throw Error('ledger_write_failed')
         const clear=await admin.from('clickdesk_final_ticket_pending').delete().in('ticket_id',confirmed.map(x=>x.ticket_id))
         if(clear.error)throw Error('pending_clear_failed')
       }
-      if(unresolved.length){
+      if(unresolved.length&&!ids){
         const result=await admin.from('clickdesk_final_ticket_pending').upsert(
           unresolved.map(x=>({ticket_id:x.ticket_id,reason:x.reason??'history_incomplete',
             evidence_source:'clickdesk_incremental_edge',checked_at:now})),{onConflict:'ticket_id'})
