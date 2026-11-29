@@ -279,7 +279,12 @@ async function officialGET(request: Request) {
     const { rows, coverage, admin, excludedInactive, lastReconciledAt, metricSource } = loaded
     const officialDaily = 'dailyRows' in loaded ? loaded.dailyRows : null
     const dailyRows = isOfficialClickDeskSource(metricSource) ? officialDaily : rows
-    const dailyAvailable = dailyRows !== null
+    // Owner-level rows may be displayed on the monthly ruler, but a team-wide
+    // day/week filter is safe only after every owner's calendar reconciles.
+    const dailyAvailable = dailyRows !== null && (
+      !isOfficialClickDeskSource(metricSource) ||
+      dailyRows.length === rows.length * inclusiveDays(filters.start, filters.end)
+    )
 
     stage = 'sync_status'
     const latestSync = await admin
