@@ -9,7 +9,11 @@ const obj=(v:any)=>v&&typeof v==='object'&&!Array.isArray(v)?v:{}
 const list=(v:any):any[]=>Array.isArray(v)?v:Array.isArray(v?.data)?v.data:Array.isArray(v?.tickets)?v.tickets:listNested(v)
 function listNested(v:any):any[]{return Array.isArray(v?.data?.data)?v.data.data:Array.isArray(v?.data?.tickets)?v.data.tickets:[]}
 function outsidePeriod(payload:any,part:any,start:string){
- const items=list(payload),total=Number(payload.total),head=items[0]
+ const arrays=[payload?.data,payload?.tickets,payload?.data?.data,payload?.data?.tickets].filter(Array.isArray)
+ if(arrays.length!==1)return false
+ const raw=payload?.total
+ if(typeof raw!=='number'&&!(typeof raw==='string'&&/^(0|[1-9]\d*)$/.test(raw)))return false
+ const items=arrays[0],total=Number(raw),head=items[0]
  if(!Number.isSafeInteger(total)||total<0)return false
  if(total===0)return items.length===0
  if(items.length!==1||!head||!Number.isFinite(Date.parse(head.updated_at)))return false
