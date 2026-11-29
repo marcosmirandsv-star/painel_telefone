@@ -149,6 +149,21 @@ Deno.serve(async(req:Request)=>{
  if(!state.data){const ins=await admin.from('clickdesk_period_inventory').insert({period_key:period,start_date:period+'-01',end_date:end,cutoff_date:cutoff,status:'running'}).select('*').single();state=ins}
  if(!state.data)return response({error:'inventory_unavailable'},503)
  if(state.data.lease_until&&Date.parse(state.data.lease_until)>Date.now())return response({ok:true,accepted:true,status:'already_running'},202)
+ if(state.data.status==='error'&&state.data.error_code==='source_interval_limit_requires_partition'){
+ // Recovery uses the existing partition scanner, not the capped global listing.
+ const prior=await admin.from('clickdesk_inventory_partitions').select('created_to').eq('period_key',period).eq('status','complete').order('created_to',{ascending:false}).limit(1).maybeSingle()
+ if(prior.error)return response({error:'inventory_recovery_read_failed'},503)
+ if(prior.data&&prior.data.created_to<cutoff){
+ const tailStart=new Date(Date.parse(prior.data.created_to)+86400000).toISOString().slice(0,10)
+ const tail=await admin.from('clickdesk_inventory_partitions').upsert({period_key:period,created_from:tailStart,created_to:cutoff},{onConflict:'period_key,created_from,created_to',ignoreDuplicates:true})
+ if(tail.error)return response({error:'inventory_recovery_tail_failed'},503)
+ }
+ const reset=await admin.from('clickdesk_inventory_partitions').update({status:'pending',pass:1,next_page:1,error_code:null,excluded_before_period:false}).eq('period_key',period).in('status',['complete','running','error'])
+ if(reset.error)return response({error:'inventory_recovery_reset_failed'},503)
+ const resumed=await admin.from('clickdesk_period_inventory').update({status:'running',cutoff_date:cutoff,scan_watermark_at:new Date().toISOString(),finished_at:null,error_code:null}).eq('period_key',period).select('*').single()
+ if(resumed.error||!resumed.data)return response({error:'inventory_recovery_state_failed'},503)
+ state=resumed
+ }
  if(state.data.status==='error'){
  const transient=/^(source_http_(429|5\\d\\d)|inventory_request_failed|inventory_changed_)/.test(state.data.error_code||'')
  if(!body.restart&&(!transient||state.data.retry_count>=3||state.data.next_retry_at&&Date.parse(state.data.next_retry_at)>Date.now()))return response({error:'inventory_needs_review',reason:state.data.error_code},409)
