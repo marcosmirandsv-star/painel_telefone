@@ -15,5 +15,5 @@ export async function recoverEvents(path,signal,rest,mcp,onSource=()=>{}){
  try{const data=await rest();if(validEvents(data)){onSource('rest');return data}original=Error('invalid_rest_events')}
  catch(e){if(signal.aborted||[401,403,429].includes(e?.status))throw e;original=e}
  if(signal.aborted)throw original
- try{const data=decodeMcp(await mcp());onSource('mcp');return data}catch{throw original}
+ try{const data=decodeMcp(await mcp());if(data.length===0)throw Error('mcp_empty_unconfirmed');onSource('mcp');return data}catch{throw original}
 }
