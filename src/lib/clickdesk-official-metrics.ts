@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { ApiError } from './chat-integration-server'
-import { reconciledDaily, sliceOfficialDaily } from './clickdesk-official-daily'
+import { reconciledDaily, reconciledOwnerDaily, sliceOfficialDaily } from './clickdesk-official-daily'
 import { publishedClickDeskEnd } from './clickdesk-publication'
 
 export type OfficialDailyMetricRow = {
@@ -87,7 +87,8 @@ export async function loadOfficialPeriodRows(
     // A day/week can reuse only daily captures reconciled with the same scoped monthly source.
     if (canUseReconciledMonthlyDaily) {
       const anchor=await loadOfficialPeriodRows(admin,{...filters,start:monthStart,end:monthEnd})
-      if(!anchor?.dailyRows)throw new ApiError(409,'O detalhamento por dia, semana ou intervalo personalizado ainda não está conciliado com o ClickDesk. Consulte a visão Mês; não exibimos números diários estimados.')
+      if(!anchor?.dailyRows || !reconciledDaily(anchor.rows,anchor.dailyRows,monthStart,monthEnd))
+        throw new ApiError(409,'O detalhamento por dia, semana ou intervalo personalizado ainda não está conciliado com o ClickDesk. Consulte a visão Mês; não exibimos números diários estimados.')
       const selected=sliceOfficialDaily(anchor.rows,anchor.dailyRows,filters.start,filters.end)
       return {...anchor,rows:selected.rows,dailyRows:selected.dailyRows}
     }
@@ -150,7 +151,13 @@ export async function loadOfficialPeriodRows(
     const person=rows.find(row=>row.assignee_name===metric.source_owner_name)
     return person ? [{...person,...counts(metric.source_owner_key,metric.occurred_date,metric.occurred_date),occurred_date:metric.occurred_date,attendances:Number(metric.attendances),positive_reviews:Number(metric.positive_reviews),negative_reviews:Number(metric.negative_reviews),reviews:Number(metric.positive_reviews)+Number(metric.negative_reviews)}] : []
   })
-  const dailyRows=reconciledDaily<OfficialDailyMetricRow>(rows,candidates,filters.start,filters.end)
+  const completeDaily=reconciledDaily<OfficialDailyMetricRow>(rows,candidates,filters.start,filters.end)
+  // On the monthly screen, independent owners may show verified daily totals
+  // even while a different owner's calendar still needs reconciliation.
+  const ownerDaily=isMonthlyAnchor
+    ? reconciledOwnerDaily<OfficialDailyMetricRow>(rows,candidates,filters.start,filters.end)
+    : []
+  const dailyRows=completeDaily ?? (ownerDaily.length ? ownerDaily : null)
 
   return {
     rows,

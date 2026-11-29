@@ -1637,7 +1637,7 @@ function ManagementDailyFeedback({
   analystId, days, onSelectionSaved,
 }: {
   analystId: string
-  days: Array<ClickDeskPersistedAggregate & { date: string }>
+  days: Array<ClickDeskPersistedAggregate & { date: string; verifiedOnly?: boolean }>
   onSelectionSaved: () => void
 }) {
   const [date, setDate] = useState('')
@@ -1719,7 +1719,9 @@ function ManagementDailyFeedback({
         {days.map(day => (
           <button key={day.date} type="button" className="small-button" disabled={Boolean(busyTicket)}
             aria-pressed={date === day.date} onClick={() => setDate(day.date)}>
-            {formatDate(day.date)} · {day.positive_reviews} positivas · {day.negative_reviews} negativas
+            {formatDate(day.date)} · {day.verifiedOnly
+              ? `${day.attendances} tickets comprovados · captura parcial`
+              : `${day.positive_reviews} positivas · ${day.negative_reviews} negativas`}
           </button>
         ))}
       </div>
@@ -1775,6 +1777,7 @@ function ChatAnalystPortal({
   const [loading, setLoading] = useState(false)
   const [selectedRoutineDate, setSelectedRoutineDate] = useState<string | null>(null)
   const [dailyTickets, setDailyTickets] = useState<ClickDeskDailyTicketResponse | null>(null)
+  const [ticketCoverage, setTicketCoverage] = useState<{ confirmed_count: number; days: { date: string; confirmed_count: number }[] } | null>(null)
   const [dailyTicketsLoading, setDailyTicketsLoading] = useState(false)
   const dailyTicketRequest = useRef(0)
   const [qualitativeByTicket, setQualitativeByTicket] = useState<Record<string, ClickDeskQualitativeResponse>>({})
@@ -1800,6 +1803,7 @@ function ChatAnalystPortal({
     if (!analystId) {
       setMetrics(null)
       setHistory(null)
+      setTicketCoverage(null)
       return
     }
 
@@ -1833,7 +1837,7 @@ function ChatAnalystPortal({
         const historyParams = new URLSearchParams({
           analyst_id: ownAnalystId,
         })
-        const [metricResponse, historyResponse] = await Promise.all([
+        const [metricResponse, historyResponse, coverageResponse] = await Promise.all([
           fetch(`/api/clickdesk/metrics?${metricParams.toString()}`, {
             headers,
             cache: 'no-store',
@@ -1842,6 +1846,10 @@ function ChatAnalystPortal({
             headers,
             cache: 'no-store',
           }),
+          fetch(`/api/clickdesk/ticket-coverage?${metricParams.toString()}`, {
+            headers,
+            cache: 'no-store',
+          }).catch(() => null),
         ])
 
         const [metricData, historyData] = await Promise.all([
@@ -1857,9 +1865,13 @@ function ChatAnalystPortal({
           historyData.erro =
             historyData.erro || 'Não foi possível carregar seu histórico do Chat.'
         }
+        const coverageData = coverageResponse?.ok
+          ? await coverageResponse.json() as { confirmed_count: number; days: { date: string; confirmed_count: number }[] }
+          : null
         if (!cancelled) {
           setMetrics(metricData)
           setHistory(historyData)
+          setTicketCoverage(coverageData)
           // A new day/week/custom filter may need its own official ClickDesk
           // capture. Keep the selected interval visible and retry only while
           // that exact snapshot is being prepared; never show monthly figures.
@@ -1879,6 +1891,7 @@ function ChatAnalystPortal({
           const message = getErrorMessage(error)
           setMetrics({ erro: message })
           setHistory({ erro: message })
+          setTicketCoverage(null)
         }
       } finally {
         if (!cancelled) setLoading(false)
@@ -1904,6 +1917,7 @@ function ChatAnalystPortal({
     setMonthKey(value)
     setMetrics(null)
     setHistory(null)
+    setTicketCoverage(null)
     setSelectedRoutineDate(null)
     setDailyTickets(null)
     setOpenQualitativeTicketId(null)
@@ -2067,7 +2081,12 @@ function ChatAnalystPortal({
       csat: source?.csat ?? null,
     }
   })
-  const activeRoutineDays = ruler.filter((item) => item.attendances > 0)
+  const officialDailyReady = clickDeskDailyAvailable(metrics)
+  const activeRoutineDays = officialDailyReady
+    ? ruler.filter((item) => item.attendances > 0 || ticketCoverage?.days.some(day => day.date === item.date))
+      .map(item => ({ ...item, confirmedOnly: false }))
+    : (ticketCoverage?.days ?? []).map(item => ({ date: item.date, day: item.date.slice(-2),
+      attendances: item.confirmed_count, reviews: 0, csat: null, confirmedOnly: true }))
 
   return (
     <div className="analyst-portal mt-6 space-y-5">
@@ -2288,12 +2307,12 @@ function ChatAnalystPortal({
             </p>
             <h3 className="mt-2 text-2xl font-bold">Dias com atendimento</h3>
             <p className="section-subtitle">
-              A visão foi compactada. Clique em um dia para ver os seus tickets persistidos no ClickDesk.
+              Clique em um dia para consultar os tickets cuja autoria foi confirmada.
             </p>
           </div>
           <div className="flex flex-wrap gap-2 self-start">
             <span className="rounded-md border border-white/10 bg-slate-950/40 px-3 py-2 text-xs text-slate-400">
-              {clickDeskDailyAvailable(metrics) ? `${activeRoutineDays.length} ${activeRoutineDays.length === 1 ? 'dia com atividade' : 'dias com atividade'}` : 'Distribuição diária em conferência'}
+              {officialDailyReady ? `${activeRoutineDays.length} ${activeRoutineDays.length === 1 ? 'dia com atividade' : 'dias com atividade'}` : 'Totais diários em conferência'}
             </span>
             <span className="rounded-md border border-amber-300/15 bg-amber-300/5 px-3 py-2 text-xs text-amber-100">
               {formatChatCount(accumulated?.negative_reviews ?? 0)} negativas no intervalo
@@ -2303,6 +2322,15 @@ function ChatAnalystPortal({
             </span>
           </div>
         </div>
+
+        {ticketCoverage && accumulated && isOfficialClickDeskSource(metrics?.source) && (
+          <p className="mt-4 rounded-lg border border-amber-300/20 bg-amber-300/5 px-4 py-3 text-sm text-amber-100" role="status">
+            {formatChatCount(accumulated.attendances)} atendimentos no relatório ClickDesk; {formatChatCount(ticketCoverage.confirmed_count)} tickets disponíveis para consulta nesta captura.
+            {ticketCoverage.confirmed_count !== accumulated.attendances
+              ? ' A diferença ainda está em conferência. Os indicadores acima seguem o relatório oficial e os tickets disponíveis não representam o período inteiro.'
+              : ' A igualdade dos totais não comprova, por si só, a conferência de todos os IDs.'}
+          </p>
+        )}
 
         {activeRoutineDays.length ? (
           <div className="mt-5 flex flex-wrap gap-2">
@@ -2324,17 +2352,22 @@ function ChatAnalystPortal({
                     {formatDate(item.date)}
                   </span>
                   <strong className="mt-1 block text-lg tabular-nums text-slate-100">
-                    {formatChatCount(item.attendances)} atend.
+                    {formatChatCount(item.attendances)} {item.confirmedOnly ? 'tickets' : 'atend.'}
                   </strong>
                   <span className="mt-1 block text-xs text-slate-500">
-                    {formatChatCount(item.reviews)} {item.reviews === 1 ? 'avaliação' : 'avaliações'}
+                    {item.confirmedOnly ? 'autoria confirmada · captura parcial' : `${formatChatCount(item.reviews)} ${item.reviews === 1 ? 'avaliação' : 'avaliações'}`}
                   </span>
+                  {!item.confirmedOnly && ticketCoverage && (
+                    <span className="mt-1 block text-xs text-amber-200">
+                      {formatChatCount(ticketCoverage.days.find(day => day.date === item.date)?.confirmed_count ?? 0)} tickets consultáveis
+                    </span>
+                  )}
                 </button>
               )
             })}
           </div>
         ) : (
-          <EmptyState text={clickDeskDailyAvailable(metrics) ? "Nenhum dia com atendimento no intervalo selecionado." : "Os totais do período estão disponíveis. Os dias serão exibidos quando a distribuição diária estiver conciliada com esses totais."} />
+          <EmptyState text={officialDailyReady ? "Nenhum dia com atendimento no intervalo selecionado." : "Os totais do período estão disponíveis. Ainda não há tickets de autoria confirmada para consulta neste intervalo."} />
         )}
 
         {selectedRoutineDate && (
@@ -2704,6 +2737,7 @@ function ChatModuleDashboard({
   const [clickDeskConversationLoading, setClickDeskConversationLoading] = useState(false)
   const [clickDeskConversationDiagnostic, setClickDeskConversationDiagnostic] = useState<ClickDeskConversationDiagnostic | null>(null)
   const [clickDeskPersistedMetrics, setClickDeskPersistedMetrics] = useState<ClickDeskPersistedMetrics | null>(null)
+  const [managerTicketCoverage, setManagerTicketCoverage] = useState<{ confirmed_count: number; days: { date: string; confirmed_count: number }[] } | null>(null)
   const [clickDeskVerifiedCoverage, setClickDeskVerifiedCoverage] = useState<ClickDeskVerifiedCoverage | null>(null)
   const [clickDeskVerifiedCoverageLoading, setClickDeskVerifiedCoverageLoading] = useState(false)
   const [clickDeskMetricsLoading, setClickDeskMetricsLoading] = useState(false)
@@ -5388,6 +5422,29 @@ function ChatModuleDashboard({
     }
   }, [chat2SelectedPersistedAnalyst?.analyst_id])
 
+  useEffect(() => {
+    const analystId = chat2SelectedPersistedAnalyst?.analyst_id
+    const period = clickDeskPersistedMetrics?.period
+    setManagerTicketCoverage(null)
+    if (!analystId || !period) return
+    let active = true
+    void (async () => {
+      try {
+        const { data: { session } } = await supabase.auth.getSession()
+        if (!session) return
+        const params = new URLSearchParams({ start: period.start, end: period.end, analyst_id: analystId })
+        const response = await fetch('/api/clickdesk/ticket-coverage?' + params, {
+          headers: { Authorization: 'Bearer ' + session.access_token }, cache: 'no-store',
+        })
+        if (response.ok) {
+          const coverage = await response.json()
+          if (active) setManagerTicketCoverage(coverage)
+        }
+      } catch { /* O relatório oficial continua disponível sem o detalhamento. */ }
+    })()
+    return () => { active = false }
+  }, [chat2SelectedPersistedAnalyst?.analyst_id, clickDeskPersistedMetrics?.period?.start, clickDeskPersistedMetrics?.period?.end])
+
   const chat2HistoryPoints = clickDeskAnalystHistory?.points ?? []
   const chat2DailyMap = new Map(
     (chat2SelectedPersistedAnalyst?.daily ?? []).map((item) => [item.date, item]),
@@ -5401,22 +5458,24 @@ function ChatModuleDashboard({
     chat2DailyCoverageDates.length > 0
       ? [...chat2DailyCoverageDates].sort((a, b) => a.localeCompare(b))[0]
       : null
-  const chat2DailyRuler: Array<ClickDeskPersistedAggregate & { date: string; covered: boolean }> = []
+  const chat2DailyRuler: Array<ClickDeskPersistedAggregate & { date: string; covered: boolean; verifiedOnly: boolean }> = []
   if (clickDeskPersistedMetrics?.period?.start && clickDeskPersistedMetrics?.period?.end) {
     const cursor = new Date(`${clickDeskPersistedMetrics.period.start}T00:00:00Z`)
     const limit = new Date(`${clickDeskPersistedMetrics.period.end}T00:00:00Z`)
     while (cursor <= limit) {
       const date = cursor.toISOString().slice(0, 10)
       const persistedDay = chat2DailyMap.get(date)
-      // Sem ticket final confirmado não há como afirmar volume zero.
-      const covered = Boolean(persistedDay)
+      const verifiedCount = managerTicketCoverage?.days.find(day => day.date === date)?.confirmed_count
+      // A contagem verificada pode abrir uma data, mas nunca substitui o total oficial.
+      const covered = Boolean(persistedDay) || verifiedCount !== undefined
       chat2DailyRuler.push(
         persistedDay
-          ? { ...persistedDay, covered: true }
+          ? { ...persistedDay, covered: true, verifiedOnly: false }
           : {
               date,
               covered,
-              attendances: 0,
+              verifiedOnly: verifiedCount !== undefined,
+              attendances: verifiedCount ?? 0,
               positive_reviews: 0,
               negative_reviews: 0,
               reviews: 0,
@@ -6693,7 +6752,11 @@ function ChatModuleDashboard({
             <ManagementDailyFeedback
               key={sharedIndividualPerson.id + ':' + chat2SelectedPeriod.start + ':' + chat2SelectedPeriod.end}
               analystId={sharedIndividualPerson.id}
-              days={sharedIndividualSelection.row.daily}
+              days={sharedIndividualSelection.row.daily.length
+                ? sharedIndividualSelection.row.daily
+                : (managerTicketCoverage?.days ?? []).map(day => ({ date: day.date,
+                    attendances: day.confirmed_count, positive_reviews: 0, negative_reviews: 0,
+                    reviews: 0, csat: null, review_percentage: null, verifiedOnly: true }))}
               onSelectionSaved={() => setClickDeskQualitativeSummaryRefresh(current => current + 1)}
             />
             </details>
@@ -6806,7 +6869,7 @@ function ChatModuleDashboard({
                 </div>
 
                 <p className="mt-3 text-xs text-amber-200">
-                  {chat2SelectedPeriod.label} · último autor humano confirmado · {chat2LivePositive} positiva(s),
+                  {chat2SelectedPeriod.label} · {isOfficialClickDeskSource(clickDeskPersistedMetrics?.source) ? 'relatório oficial por responsável' : 'último autor humano confirmado'} · {chat2LivePositive} positiva(s),
                   {' '}{chat2LiveNegative} negativa(s) · {chat2LiveReviews} avaliação(ões).
                   O percentual diário pode ser diferente do resultado do intervalo selecionado.
                 </p>
@@ -6817,6 +6880,14 @@ function ChatModuleDashboard({
                     Período selecionado: {formatDate(clickDeskPersistedMetrics.period.start)} a {formatDate(clickDeskPersistedMetrics.period.end)}
                     {chat2DailyCoverageStart ? ` · base diária desde ${formatDate(chat2DailyCoverageStart)}` : ''}
                     {' '}· última atualização: dados publicados até {formatDate(clickDeskPublicationDay())}.
+                  </p>
+                )}
+
+                {managerTicketCoverage && chat2SelectedPersistedAnalyst && isOfficialClickDeskSource(clickDeskPersistedMetrics?.source) && (
+                  <p className="mt-3 rounded-lg border border-amber-300/20 bg-amber-300/5 p-3 text-sm text-amber-100">
+                    {formatChatCount(chat2SelectedPersistedAnalyst.attendances)} atendimentos no relatório ClickDesk;
+                    {' '}{formatChatCount(managerTicketCoverage.confirmed_count)} tickets com autoria confirmada disponíveis para consulta.
+                    {managerTicketCoverage.confirmed_count !== chat2SelectedPersistedAnalyst.attendances && ' A captura individual ainda não cobre o período inteiro.'}
                   </p>
                 )}
 
@@ -6840,7 +6911,7 @@ function ChatModuleDashboard({
                           <option value="all">Competência inteira</option>
                           {chat2DailyRuler.map((item) => (
                             <option key={item.date} value={item.date} disabled={!item.covered}>
-                              {formatDate(item.date)} · {item.covered ? `${formatChatCount(item.attendances)} atendimento(s) confirmado(s)` : 'em conferência'}
+                              {formatDate(item.date)} · {item.covered ? `${formatChatCount(item.attendances)} ${item.verifiedOnly ? 'tickets consultáveis (parcial)' : 'atendimento(s) no relatório'}` : 'em conferência'}
                             </option>
                           ))}
                         </select>
@@ -6865,7 +6936,7 @@ function ChatModuleDashboard({
                             }`}
                             title={
                               item.covered
-                                ? `${formatDate(item.date)} · ${formatChatCount(item.attendances)} atendimento(s) confirmado(s) · cobertura parcial`
+                                ? `${formatDate(item.date)} · ${formatChatCount(item.attendances)} ${item.verifiedOnly ? 'tickets consultáveis · captura parcial' : 'atendimento(s) no relatório'}`
                                 : `${formatDate(item.date)} · em conferência de atendimento`
                             }
                           >
@@ -6873,6 +6944,7 @@ function ChatModuleDashboard({
                             <strong className="mt-1 block text-lg tabular-nums">
                               {item.covered ? formatChatCount(item.attendances) : '—'}
                             </strong>
+                            {item.verifiedOnly && <span className="block text-[10px] text-amber-200">tickets</span>}
                           </button>
                         )
                       })}
@@ -6892,7 +6964,7 @@ function ChatModuleDashboard({
                         </p>
                         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
                           <div className="rounded-lg bg-slate-950/45 p-3">
-                            <p className="text-xs text-slate-500">Atendimentos</p>
+                            <p className="text-xs text-slate-500">{chat2SelectedDayMetric.verifiedOnly ? 'Tickets com autoria confirmada · parcial' : 'Atendimentos no relatório'}</p>
                             <strong className="mt-1 block text-xl tabular-nums">
                               {formatChatCount(chat2SelectedDayMetric.attendances)}
                             </strong>

@@ -1,4 +1,19 @@
 type Row = {occurred_date:string;assignee_name:string;attendances:number;positive_reviews:number;negative_reviews:number}
+/** Publish only owners whose entire calendar matches their own official total. */
+export function reconciledOwnerDaily<T extends Row>(period:T[],daily:T[],start:string,end:string):T[] {
+  const days=[] as string[]
+  for(let day=start;day<=end;day=new Date(Date.parse(day+'T12:00:00Z')+86400000).toISOString().slice(0,10))days.push(day)
+  const result:T[]=[]
+  for(const owner of period){
+    const own=daily.filter(row=>row.assignee_name===owner.assignee_name)
+    if(own.length!==days.length || new Set(own.map(row=>row.occurred_date)).size!==days.length ||
+      own.some(row=>!days.includes(row.occurred_date)))continue
+    if((['attendances','positive_reviews','negative_reviews'] as const).some(key=>
+      own.reduce((sum,row)=>sum+row[key],0)!==owner[key]))continue
+    result.push(...own)
+  }
+  return result
+}
 /** Require a complete per-owner calendar and reconciliation with the period capture. */
 export function reconciledDaily<T extends Row>(period:T[],daily:T[],start:string,end:string):T[]|null {
   const days=[] as string[]
