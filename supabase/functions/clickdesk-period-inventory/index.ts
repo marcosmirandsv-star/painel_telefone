@@ -1,6 +1,6 @@
 /// <reference lib="deno.ns" />
 declare const EdgeRuntime: {waitUntil(promise:Promise<unknown>):void}
-// PRODUCTION CANDIDATE ONLY. Not deployed; no AI schedule is activated by this package.
+// Recovers capped listings using the existing creation-date partition proofs.
 import {createClient} from 'npm:@supabase/supabase-js@2.110.5'
 const HOST='qmetbydkepfdgfqkdkai.supabase.co'
 const response=(x:unknown,status=200)=>Response.json(x,{status,headers:{'Cache-Control':'no-store'}})
@@ -8,7 +8,7 @@ const today=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',ye
 const obj=(v:any)=>v&&typeof v==='object'&&!Array.isArray(v)?v:{}
 const list=(v:any):any[]=>Array.isArray(v)?v:Array.isArray(v?.data)?v.data:Array.isArray(v?.tickets)?v.tickets:listNested(v)
 function listNested(v:any):any[]{return Array.isArray(v?.data?.data)?v.data.data:Array.isArray(v?.data?.tickets)?v.data.tickets:[]}
-function outsidePeriod(payload:any,part:any,start:string){
+function outsidePeriod(payload:any,part:any,threshold:number){
  const arrays=[payload?.data,payload?.tickets,payload?.data?.data,payload?.data?.tickets].filter(Array.isArray)
  if(arrays.length!==1)return false
  const raw=payload?.total
@@ -18,7 +18,7 @@ function outsidePeriod(payload:any,part:any,start:string){
  if(total===0)return items.length===0
  if(items.length!==1||!head||!Number.isFinite(Date.parse(head.updated_at)))return false
  const created=String(head.created_at||'').slice(0,10)
- return created>=part.created_from&&created<=part.created_to&&Date.parse(head.updated_at)<Date.parse(start+'T00:00:00Z')
+ return created>=part.created_from&&created<=part.created_to&&Date.parse(head.updated_at)<threshold
 }
 export function contiguousCoverage(parts:{created_from:string,created_to:string}[],cutoff:string):boolean{
  if(!parts.length)return false
@@ -30,6 +30,10 @@ export function contiguousCoverage(parts:{created_from:string,created_to:string}
  }
  return sorted[sorted.length-1].created_to===cutoff
 }
+export function retainedProof(payload:any,part:any,watermark:string):boolean{
+ const threshold=Date.parse(watermark)-600000
+ return Number.isFinite(threshold)&&outsidePeriod(payload,part,threshold)
+}
 async function hash(v:any){return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(v))))).map(x=>x.toString(16).padStart(2,'0')).join('')}
 async function scan(admin:any,creds:any,run:any){
  const deadline=Date.now()+85000,base='https://api.desk.click.app/api/v1/tickets'
@@ -38,7 +42,49 @@ async function scan(admin:any,creds:any,run:any){
  if(!remote.ok)throw Error('source_http_'+remote.status)
  return await remote.json()
  }
+ const updateRun=async(values:any)=>{
+ const saved=await admin.from('clickdesk_period_inventory').update(values).eq('period_key',run.period_key).eq('lease_until',run.lease_until).select('period_key').maybeSingle()
+ if(saved.error||!saved.data)throw Error('inventory_save_failed')
+ }
  try{
+ if(run.status==='error'&&run.error_code==='source_interval_limit_requires_partition'){
+ const leaves=await admin.from('clickdesk_inventory_partitions').select('created_from,created_to,status').eq('period_key',run.period_key).neq('status','split').order('created_from').limit(1000)
+ if(leaves.error||!leaves.data||leaves.data.length>=1000)throw Error('inventory_save_failed')
+ const cutoff=run.recoveryCutoff||run.cutoff_date
+ const last=leaves.data.at(-1)?.created_to
+ if(!last||last>cutoff||!contiguousCoverage(leaves.data,last))throw Error('partition_needs_review')
+ if(last<cutoff){
+ const start=new Date(Date.parse(last)+86400000).toISOString().slice(0,10)
+ const saved=await admin.from('clickdesk_inventory_partitions').upsert({period_key:run.period_key,created_from:start,created_to:cutoff},{onConflict:'period_key,created_from,created_to',ignoreDuplicates:true})
+ if(saved.error)throw Error('inventory_save_failed')
+ }
+ run.scan_watermark_at=new Date().toISOString()
+ await updateRun({status:'running',pass:0,next_page:1,cutoff_date:cutoff,error_code:null,finished_at:null,scan_watermark_at:run.scan_watermark_at})
+ run.cutoff_date=cutoff
+ run.status='running'
+ run.pass=0
+ run.next_page=1
+ }
+ if(run.status==='running'&&run.pass===0){
+ const leaves=await admin.from('clickdesk_inventory_partitions').select('id,created_from,created_to,status').eq('period_key',run.period_key).neq('status','split').order('created_from').limit(1000)
+ if(leaves.error||!leaves.data||leaves.data.length>=1000||!contiguousCoverage(leaves.data,run.cutoff_date))throw Error('partition_needs_review')
+ let cursor=run.next_page-1
+ for(;cursor<leaves.data.length&&Date.now()<deadline-15000;cursor++){
+ const part=leaves.data[cursor]
+ if(part.status==='complete'){
+ const probe=await get(new URLSearchParams({inbox:'all',view:'all',sort:'updated_at',dir:'desc',per_page:'1',page:'1',created_from:part.created_from,created_to:part.created_to}))
+ if(!retainedProof(probe,part,run.last_incremental_at)){
+ const reset=await admin.from('clickdesk_inventory_partitions').update({status:'pending',pass:1,next_page:1,error_code:null,excluded_before_period:false}).eq('id',part.id).eq('status','complete')
+ if(reset.error)throw Error('inventory_save_failed')
+ }
+ await new Promise(resolve=>setTimeout(resolve,350))
+ }
+ await updateRun({next_page:cursor+2})
+ }
+ if(cursor<leaves.data.length){await updateRun({lease_until:null});return}
+ await updateRun({pass:1,next_page:1})
+ run.pass=1
+ }
  // Fail closed: incremental overflow requires a fresh partitioned pass.
  if(run.status==='complete'){
  const watermark=run.last_incremental_at||run.started_at,started=new Date().toISOString()
@@ -83,13 +129,12 @@ async function scan(admin:any,creds:any,run:any){
  if(errors.data?.length)throw Error(errors.data[0].error_code||'partition_needs_review')
  const totals=await admin.from('clickdesk_inventory_partitions').select('total_items,total_pages').eq('period_key',run.period_key).eq('status','complete')
  await admin.from('clickdesk_period_inventory').update({status:'complete',total_items:totals.data?.reduce((n:any,p:any)=>n+p.total_items,0)||0,total_pages:totals.data?.reduce((n:any,p:any)=>n+p.total_pages,0)||0,finished_at:new Date().toISOString(),last_incremental_at:run.scan_watermark_at||run.started_at,lease_until:null,error_code:null}).eq('period_key',run.period_key)
- await admin.rpc('set_clickdesk_recovery_cadence',{p_recovering:false})
  await admin.rpc('assess_clickdesk_period_inventory',{p_period:run.period_key})
  return
  }
  if(part.pass===1&&part.next_page===1){
  const probe=await get(new URLSearchParams({inbox:'all',view:'all',sort:'updated_at',dir:'desc',per_page:'1',page:'1',created_from:part.created_from,created_to:part.created_to}))
- if(outsidePeriod(probe,part,run.start_date)){
+ if(outsidePeriod(probe,part,Date.parse(run.start_date+'T00:00:00Z'))){
  const proof=list(probe).map(t=>({ticket_id:String(t.id),created_at:t.created_at,updated_at:t.updated_at}))
  const saved=await admin.from('clickdesk_inventory_partitions').update({status:'complete',total_items:0,total_pages:0,next_page:1,excluded_before_period:true,source_max_updated_at:list(probe)[0]?.updated_at||null,preflight_hash:await hash(proof),preflight_verified_at:new Date().toISOString(),preflight_reported_total:Number(probe.total)}).eq('id',part.id)
  if(saved.error)throw Error('inventory_save_failed')
@@ -132,7 +177,11 @@ async function scan(admin:any,creds:any,run:any){
  }catch(error){
  await admin.from('clickdesk_inventory_partitions').update({status:'pending',pass:1,next_page:1}).eq('period_key',run.period_key).eq('status','running')
  const code=error instanceof Error&&/^(source_http_\d+|pagination_not_proven|invalid_ticket_ids|inventory_save_failed|inventory_changed_during_scan|inventory_changed_between_passes|source_interval_limit_requires_partition|source_daily_limit_requires_export|earliest_date_not_proven|partition_needs_review)$/.test(error.message)?error.message:'inventory_request_failed'
- await admin.from('clickdesk_period_inventory').update({status:'error',lease_until:null,error_code:code}).eq('period_key',run.period_key)
+ if(run.pass===0&&/^source_http_(429|5\d\d)$/.test(code)){
+ await updateRun({lease_until:null,error_code:code})
+ return
+ }
+ await updateRun({status:'error',lease_until:null,error_code:code})
  }
 }
 
@@ -163,22 +212,7 @@ Deno.serve(async(req:Request)=>{
  if(!state.data){const ins=await admin.from('clickdesk_period_inventory').insert({period_key:period,start_date:period+'-01',end_date:end,cutoff_date:cutoff,status:'running'}).select('*').single();state=ins}
  if(!state.data)return response({error:'inventory_unavailable'},503)
  if(state.data.lease_until&&Date.parse(state.data.lease_until)>Date.now())return response({ok:true,accepted:true,status:'already_running'},202)
- if(state.data.status==='error'&&state.data.error_code==='source_interval_limit_requires_partition'){
- // Recovery uses the existing partition scanner, not the capped global listing.
- const prior=await admin.from('clickdesk_inventory_partitions').select('created_to').eq('period_key',period).eq('status','complete').order('created_to',{ascending:false}).limit(1).maybeSingle()
- if(prior.error)return response({error:'inventory_recovery_read_failed'},503)
- if(prior.data&&prior.data.created_to<cutoff){
- const tailStart=new Date(Date.parse(prior.data.created_to)+86400000).toISOString().slice(0,10)
- const tail=await admin.from('clickdesk_inventory_partitions').upsert({period_key:period,created_from:tailStart,created_to:cutoff},{onConflict:'period_key,created_from,created_to',ignoreDuplicates:true})
- if(tail.error)return response({error:'inventory_recovery_tail_failed'},503)
- }
- const reset=await admin.from('clickdesk_inventory_partitions').update({status:'pending',pass:1,next_page:1,error_code:null,excluded_before_period:false}).eq('period_key',period).in('status',['complete','running','error'])
- if(reset.error)return response({error:'inventory_recovery_reset_failed'},503)
- const resumed=await admin.from('clickdesk_period_inventory').update({status:'running',cutoff_date:cutoff,scan_watermark_at:new Date().toISOString(),finished_at:null,error_code:null}).eq('period_key',period).select('*').single()
- if(resumed.error||!resumed.data)return response({error:'inventory_recovery_state_failed'},503)
- state=resumed
- }
- if(state.data.status==='error'){
+ if(state.data.status==='error'&&state.data.error_code!=='source_interval_limit_requires_partition'){
  const transient=/^(source_http_(429|5\\d\\d)|inventory_request_failed|inventory_changed_)/.test(state.data.error_code||'')
  if(!body.restart&&(!transient||state.data.retry_count>=3||state.data.next_retry_at&&Date.parse(state.data.next_retry_at)>Date.now()))return response({error:'inventory_needs_review',reason:state.data.error_code},409)
  const reset=await admin.from('clickdesk_period_inventory').update({status:'running',pass:1,next_page:1,error_code:null,retry_count:body.restart?0:state.data.retry_count+1,next_retry_at:new Date(Date.now()+300000).toISOString(),cutoff_date:cutoff,started_at:new Date().toISOString()}).eq('period_key',period).select('*').single();state=reset
@@ -199,6 +233,6 @@ Deno.serve(async(req:Request)=>{
  const lease=await admin.from('clickdesk_period_inventory').update({lease_until:new Date(Date.now()+110000).toISOString()}).eq('period_key',period).or('lease_until.is.null,lease_until.lt.'+new Date().toISOString()).select('*').maybeSingle()
  if(lease.error)return response({error:'inventory_lease_failed'},503)
  if(!lease.data)return response({ok:true,accepted:true,status:'already_running'},202)
- EdgeRuntime.waitUntil(scan(admin,cr.data,lease.data))
+ EdgeRuntime.waitUntil(scan(admin,cr.data,{...lease.data,recoveryCutoff:cutoff}))
  return response({ok:true,accepted:true,month:period,execution:'supabase_inventory',no_kpi_formula_change:true},202)
 })
