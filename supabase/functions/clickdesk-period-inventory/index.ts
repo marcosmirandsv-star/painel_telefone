@@ -25,6 +25,7 @@ async function scan(admin:any,creds:any,run:any){
  return await remote.json()
  }
  try{
+ // Fail closed: incremental overflow requires a fresh partitioned pass.
  if(run.status==='complete'){
  const watermark=run.last_incremental_at||run.started_at,started=new Date().toISOString()
  for(let page=1;Date.now()<deadline-15000;page++){
@@ -61,6 +62,9 @@ async function scan(admin:any,creds:any,run:any){
  if(chosen.error)throw Error('inventory_save_failed')
  const part=chosen.data
  if(!part){
+ // Never publish coverage if completed leaf partitions do not reach the cutoff.
+ const tail=await admin.from('clickdesk_inventory_partitions').select('created_to').eq('period_key',run.period_key).eq('status','complete').order('created_to',{ascending:false}).limit(1).maybeSingle()
+ if(tail.error||!tail.data||tail.data.created_to!==run.cutoff_date)throw Error('partition_needs_review')
  const errors=await admin.from('clickdesk_inventory_partitions').select('error_code').eq('period_key',run.period_key).eq('status','error').limit(1)
  if(errors.data?.length)throw Error(errors.data[0].error_code||'partition_needs_review')
  const totals=await admin.from('clickdesk_inventory_partitions').select('total_items,total_pages').eq('period_key',run.period_key).eq('status','complete')
