@@ -52,7 +52,7 @@ Deno.serve(async req=>{
     return await response.json()
    },async()=>{
     const response=await fetch('https://api.desk.click.app/api/mcp',{method:'POST',signal,headers:{Authorization:'Bearer '+apiKey,'X-Account-Id':accountId,Accept:'application/json, text/event-stream','Content-Type':'application/json','MCP-Protocol-Version':'2025-06-18'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'call_api',arguments:{method:'GET',path:'api/v1'+path}}})})
-    if(!response.ok)throw Error('mcp_source_unavailable')
+    if(!response.ok)throw new InvestigationSourceError(response.status,Number(response.headers.get('retry-after'))||30)
     return await response.json()
    },source=>console.info('clickdesk_event_source',source,path)),true)
    return Response.json({ok:true,unit,publication,recheck,investigation})
