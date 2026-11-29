@@ -16,6 +16,16 @@ function outsidePeriod(payload:any,part:any,start:string){
  const created=String(head.created_at||'').slice(0,10)
  return created>=part.created_from&&created<=part.created_to&&Date.parse(head.updated_at)<Date.parse(start+'T00:00:00Z')
 }
+export function contiguousCoverage(parts:{created_from:string,created_to:string}[],cutoff:string):boolean{
+ if(!parts.length)return false
+ const sorted=[...parts].sort((a,b)=>a.created_from.localeCompare(b.created_from))
+ for(let i=0;i<sorted.length;i++){
+ const p=sorted[i],start=Date.parse(p.created_from),end=Date.parse(p.created_to)
+ if(!Number.isFinite(start)||!Number.isFinite(end)||start>end)return false
+ if(i&&start!==Date.parse(sorted[i-1].created_to)+86400000)return false
+ }
+ return sorted[sorted.length-1].created_to===cutoff
+}
 async function hash(v:any){return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(v))))).map(x=>x.toString(16).padStart(2,'0')).join('')}
 async function scan(admin:any,creds:any,run:any){
  const deadline=Date.now()+85000,base='https://api.desk.click.app/api/v1/tickets'
@@ -63,8 +73,8 @@ async function scan(admin:any,creds:any,run:any){
  const part=chosen.data
  if(!part){
  // Never publish coverage if completed leaf partitions do not reach the cutoff.
- const tail=await admin.from('clickdesk_inventory_partitions').select('created_to').eq('period_key',run.period_key).eq('status','complete').order('created_to',{ascending:false}).limit(1).maybeSingle()
- if(tail.error||!tail.data||tail.data.created_to!==run.cutoff_date)throw Error('partition_needs_review')
+ const coverage=await admin.from('clickdesk_inventory_partitions').select('created_from,created_to').eq('period_key',run.period_key).eq('status','complete').order('created_from').limit(1000)
+ if(coverage.error||!coverage.data||coverage.data.length>=1000||!contiguousCoverage(coverage.data,run.cutoff_date))throw Error('partition_needs_review')
  const errors=await admin.from('clickdesk_inventory_partitions').select('error_code').eq('period_key',run.period_key).eq('status','error').limit(1)
  if(errors.data?.length)throw Error(errors.data[0].error_code||'partition_needs_review')
  const totals=await admin.from('clickdesk_inventory_partitions').select('total_items,total_pages').eq('period_key',run.period_key).eq('status','complete')
