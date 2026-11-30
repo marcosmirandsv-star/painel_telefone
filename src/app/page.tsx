@@ -7,7 +7,7 @@ import { PerformanceNavigation, PerformancePageGuide } from '@/components/ui/Per
 import { phoneNavigation, phoneAnalystNavigation, phoneHelp, systemHelp } from '@/lib/performance-guides'
 import * as XLSX from 'xlsx'
 import { User } from '@supabase/supabase-js'
-import { supabase } from '@/lib/supabase'
+import { supabase, preservePasswordLink } from '@/lib/supabase'
 import { calculateAverageCsat, calculateChatAverage, calculateTeamPerformance } from '@/lib/indicators'
 import { buildEmbeddedReportPhoto } from '@/lib/report-photo'
 import { comparePhoneCsat, getPreviousPhoneCalendarMonth, getPhoneCsatBenchmark, getPhoneFeedbackFocus, loadPhoneMetricPages, phoneFeedbackActions, phoneFeedbackHeadings, type PhoneCsatBenchmark, type PhoneFeedbackFocus } from '@/lib/phone-report'
@@ -355,6 +355,7 @@ export default function Home() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
+  const [confirmNewPassword, setConfirmNewPassword] = useState('')
   const [isPasswordRecovery, setIsPasswordRecovery] = useState(false)
   const [profile, setProfile] = useState<UserProfile | null>(null)
   const [goals, setGoals] = useState<Goal[]>([])
@@ -388,24 +389,28 @@ export default function Home() {
     const cameFromRecoveryLink =
       recoveryFromHash.get('type') === 'recovery' ||
       recoveryFromSearch.get('type') === 'recovery'
-    const cameFromInviteLink = recoveryFromSearch.get('convite') === '1' || recoveryFromHash.get('type') === 'invite'
+    const cameFromInviteLink = recoveryFromSearch.get('convite') === '1' || recoveryFromHash.get('type') === 'invite' || recoveryFromSearch.get('type') === 'invite'
 
     async function loadSession() {
       const { data } = await supabase.auth.getUser()
-      setUser(data.user)
       if ((cameFromRecoveryLink || cameFromInviteLink) && data.user) {
         setIsPasswordRecovery(true)
         setMessage(cameFromInviteLink ? 'Convite aceito. Defina sua senha pessoal para ativar o acesso ao Chat.' : 'Digite uma nova senha para concluir a recuperação.')
       }
-      if (!data.user) setLoading(false)
+      setUser(data.user)
+      if (!data.user) {
+        setLoading(false)
+        if (cameFromRecoveryLink || cameFromInviteLink) setMessage('Link inválido ou expirado. Solicite um novo link pelo e-mail de acesso.')
+      }
     }
 
     loadSession()
 
     const { data: authListener } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === 'PASSWORD_RECOVERY' || (event === 'SIGNED_IN' && cameFromInviteLink && session?.user)) {
-        setUser(session?.user ?? null)
+        preservePasswordLink(cameFromInviteLink ? 'invite' : 'recovery')
         setIsPasswordRecovery(true)
+        setUser(session?.user ?? null)
         setMessage(cameFromInviteLink ? 'Convite aceito. Defina sua senha pessoal para ativar o acesso ao Chat.' : 'Digite uma nova senha para concluir a recuperação.')
       }
     })
@@ -416,9 +421,9 @@ export default function Home() {
   }, [])
 
   useEffect(() => {
-    if (!user) return
+    if (!user || isPasswordRecovery) return
     loadData()
-  }, [user])
+  }, [user, isPasswordRecovery])
 
   async function loadData() {
     if (!user) return
@@ -531,7 +536,14 @@ export default function Home() {
   const podiumCsatGoal = goals.find((goal) => goal.key === 'podium_csat_minimum')?.value ?? 90
   const userRole = normalizeUserRole(profile?.role)
   const isManagementUser = userRole !== 'analyst'
-  useEffect(()=>{if(process.env.NEXT_PUBLIC_CHAT_OFFICIAL_ENABLED==='true'&&profile?.chat_analyst_id&&!profile.analyst_id&&normalizeUserRole(profile.role)==='analyst')window.location.replace('/chat')},[profile?.chat_analyst_id,profile?.analyst_id,profile?.role])
+  useEffect(()=>{
+    const url = new URL(window.location.href)
+    const hash = new URLSearchParams(url.hash.slice(1))
+    const pending = isPasswordRecovery || url.searchParams.get('convite') === '1' ||
+      ['recovery','invite'].includes(url.searchParams.get('type') ?? '') ||
+      ['recovery','invite'].includes(hash.get('type') ?? '')
+    if(!pending && process.env.NEXT_PUBLIC_CHAT_OFFICIAL_ENABLED==='true'&&profile?.chat_analyst_id&&!profile.analyst_id&&normalizeUserRole(profile.role)==='analyst')window.location.replace('/chat')
+  },[isPasswordRecovery,profile?.chat_analyst_id,profile?.analyst_id,profile?.role])
   const profileAnalyst = useMemo(
     () => findProfileAnalyst(profile, analysts, user?.email ?? ''),
     [profile, analysts, user?.email],
@@ -581,6 +593,12 @@ export default function Home() {
       return
     }
 
+    // An explicit successful password login replaces any expired recovery link.
+    const url = new URL(window.location.href)
+    url.searchParams.delete('type')
+    url.searchParams.delete('convite')
+    window.history.replaceState(window.history.state, '', url.pathname + url.search)
+    setIsPasswordRecovery(false)
     setUser(data.user)
     setMessage('')
   }
@@ -599,7 +617,7 @@ export default function Home() {
     const appUrl = process.env.NEXT_PUBLIC_APP_URL || window.location.origin
 
     const { error } = await supabase.auth.resetPasswordForEmail(trimmedEmail, {
-      redirectTo: appUrl,
+      redirectTo: new URL('/', appUrl).toString(),
     })
 
     setSaving(false)
@@ -615,11 +633,17 @@ export default function Home() {
   async function handleUpdatePassword(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
 
-    if (newPassword.length < (new URLSearchParams(window.location.search).get('convite') === '1' ? 8 : 6)) {
+    const params = new URLSearchParams(window.location.search)
+    const invite = params.get('convite') === '1' || params.get('type') === 'invite'
+    if (newPassword.length < (invite ? 8 : 6)) {
       setMessage('A senha precisa ter pelo menos 8 caracteres para convites (6 para recuperação).')
       return
     }
 
+    if (newPassword !== confirmNewPassword) {
+      setMessage('As senhas informadas não coincidem.')
+      return
+    }
     setSaving(true)
     setMessage('Atualizando senha...')
 
@@ -633,12 +657,14 @@ export default function Home() {
     }
 
     setNewPassword('')
+    setConfirmNewPassword('')
+    const url = new URL(window.location.href)
+    url.searchParams.delete('type')
+    url.searchParams.delete('convite')
+    window.history.replaceState(window.history.state, '', url.pathname + url.search)
     setIsPasswordRecovery(false)
     setMessage('Senha atualizada com sucesso.')
-    if (new URLSearchParams(window.location.search).get('convite') === '1' ||
-      new URLSearchParams(window.location.hash.replace('#', '')).get('type') === 'invite') {
-      window.location.replace('/chat')
-    }
+    if (invite) window.location.replace('/chat')
   }
 
   async function handleLogout() {
@@ -1202,10 +1228,15 @@ export default function Home() {
                   value={newPassword}
                   onChange={(event) => setNewPassword(event.target.value)}
                   required
-                  minLength={new URLSearchParams(typeof window !== 'undefined' ? window.location.search : '').get('convite') === '1' ? 8 : 6}
+                  autoComplete="new-password"
+                  minLength={new URLSearchParams(typeof window !== 'undefined' ? window.location.search : '').get('convite') === '1' || new URLSearchParams(typeof window !== 'undefined' ? window.location.search : '').get('type') === 'invite' ? 8 : 6}
                 />
               </Field>
 
+              <Field label="Confirme a nova senha">
+                <input className="form-input" type="password" autoComplete="new-password" value={confirmNewPassword}
+                  onChange={(event) => setConfirmNewPassword(event.target.value)} required />
+              </Field>
               <button className="primary-button w-full" disabled={saving} type="submit">
                 {saving ? 'Salvando...' : 'Salvar nova senha'}
               </button>
