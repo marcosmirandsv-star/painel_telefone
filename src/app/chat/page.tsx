@@ -20,6 +20,7 @@ import ChatNeutralReviews from '@/components/chat/ChatNeutralReviews'
 import NeutralAuditPanel from '@/components/chat/NeutralAuditPanel'
 import AnalystReviews from '@/components/chat/AnalystReviews'
 import ChatAccessManagement from '@/components/chat/ChatAccessManagement'
+import AnalystAccountActions from '@/components/chat/AnalystAccountActions'
 import ChatReconciliationStatus from '@/components/chat/ChatReconciliationStatus'
 import CxDiagnostics from '@/components/CxDiagnostics'
 import ChatCaseManagement from '@/components/chat/ChatCaseManagement'
@@ -12076,7 +12077,7 @@ function ChatProductionContent(){
    else nextUrl.searchParams.set('view',tab)
    window.history.replaceState(window.history.state,'',nextUrl.pathname+nextUrl.search+nextUrl.hash)
  },[state,tab])
- useEffect(()=>{if(!enabled)return;let cancelled=false;const identityChanged=createSessionIdentityGuard();const {data:{subscription}}=supabase.auth.onAuthStateChange((_event,session)=>{if(identityChanged(session?.user))window.location.reload()});void(async()=>{try{
+ useEffect(()=>{if(!enabled)return;let cancelled=false;const identityChanged=createSessionIdentityGuard();const {data:{subscription}}=supabase.auth.onAuthStateChange((_event,session)=>{if(identityChanged(session?.user)){if(!session?.user)window.location.replace('/');else window.location.reload()}});void(async()=>{try{
   const auth=await supabase.auth.getUser();if(identityChanged(auth.data.user)){window.location.reload();return}if(!auth.data.user)throw Error('Entre no sistema para acessar o Chat.')
   const profile=await supabase.from('profiles').select('role,chat_analyst_id').eq('id',auth.data.user.id).single();if(profile.error)throw Error('Perfil indisponível.')
   const role=normalizeUserRole(profile.data.role),chatId=profile.data.chat_analyst_id
@@ -12105,7 +12106,7 @@ function ChatProductionContent(){
         </div>
         <div className="chat-app-top-actions">
           <span className="chat-app-role"><span className="chat-app-role-dot" aria-hidden="true" />{state.role==='analyst'?'Espaço individual':'Área de gestão'}</span>
-          <Link className="chat-app-back-link" href="/">Voltar à Central <span aria-hidden="true">↗</span></Link>
+          {state.role==='analyst' ? <AnalystAccountActions/> : <Link className="chat-app-back-link" href="/">Voltar à Central <span aria-hidden="true">↗</span></Link>}
         </div>
       </header>
       <div className="pnav-layout">
