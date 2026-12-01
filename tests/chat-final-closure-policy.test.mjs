@@ -1,0 +1,7 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {normalizeRating, closureStillValid} from '../scripts/chat-final-closure-policy.mjs';
+const ratingCases=[[{"satisfaction":{"rating":1,"label":"Péssimo","sentiment":"negative"}},"negative"],[{"satisfaction":{"rating":2,"label":"Ruim","sentiment":"negative"}},"negative"],[{"satisfaction":{"rating":3,"label":"Neutro","sentiment":"negative"}},"negative"],[{"satisfaction":{"rating":4,"label":"Bom","sentiment":"positive"}},"positive"],[{"satisfaction":{"rating":5,"label":"Ótimo","sentiment":"positive"}},"positive"],[{"satisfaction":{"label":"Ótimo","rating":5,"sentiment":"positive"}},"positive"],[{"satisfaction":{"label":"Ótimo","rating":1,"sentiment":"negative"}},null],[{"satisfaction":{"label":"desconhecido","sentiment":"positive"}},"positive"],[{},null],[{"satisfaction":{"label":"Neutro","rating":3,"sentiment":"neutral"}},"negative"]];
+const closureCases=[["closed",[],1795701600000,true],["open",[],1795701600000,false],["waiting",[],1795701600000,false],["closed",[{"new":"open","created_at":"2026-11-26T15:00:00Z"}],1795701600000,false],["closed",[{"new":"open","created_at":"2026-11-26T13:00:00Z"}],1795701600000,true],["",[],1795701600000,false],["Resolvido",[],1795701600000,true]];
+for(const [i,[input,expected]] of ratingCases.entries())test('rating '+i,()=>assert.equal(normalizeRating(input),expected));
+for(const [i,[status,events,at,expected]] of closureCases.entries())test('closure '+i,()=>assert.equal(closureStillValid(status,events,at),expected));
