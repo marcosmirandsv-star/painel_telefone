@@ -1,0 +1,14 @@
+# HTTP 422 e coortes de novembro — 01/12/2026
+Somente leitura em produção. Não foi iniciada nova captura, nem alterada rotina operacional.
+
+## Localização do erro
+Oito investigações recentes com reason=source_http_422 persistem phase=verify, ownerIndex=15, verification.stage ausente, steps=16. O código implantado (investigation.ts e cohort-verification.ts) inicializa stage=group e executa GET /support/reports/agents com from=2026-11-01, to=2026-11-30, departments 3 e 12, 15 owners elegíveis. A etapa anterior concluiu a enumeração. O estado anterior ao erro é preservado; portanto a localização é deduzida da combinação estado/código, não de uma resposta HTTP com corpo detalhado. A URL de revalidação reconstruída tem os mesmos parâmetros da consulta de grupo originalmente bem-sucedida. O fetch da investigação acrescenta Cache-Control: no-cache, mas não há prova de que isso cause o 422. Logs consultados não retornaram registros relevantes. Não alterar filtros nem supor causa específica sem resposta sanitizada.
+
+## Comparação por ID
+Job 6f4cc6c6-c55d-4d93-bae2-fdbfca4420b1: 2973 IDs distintos; job cbfc7d2d-9523-422f-a8df-cca14910271a: 2976 distintos. Sem removidos, sem mudança de owner/departamento para IDs comuns; três novos IDs, três IDs comuns com updated_at alterado. Novos IDs: 1126483 (João Pedro Vianey, criado 30/11 13:06:59 UTC, atualizado 01/12 13:23:34 UTC), 1128808 (João Pedro Vianey, criado 30/11 20:02:39 UTC, atualizado 01/12 13:23:46 UTC), 1126597 (Paulo Victor, criado 30/11 13:25:34 UTC, atualizado 01/12 13:32:40 UTC). Todos no departamento 12; sem crédito no ledger. São candidatos, não encerramentos comprovados. Não representam prova dos 11 ou 30 tickets de divergência.
+
+## Limite da reconciliação
+30 dias publicados. Zero coortes de IDs associadas aos jobs diários publicados mais recentes; a captura mensal publicada também não possui prova de coorte associada. Assim, não é possível obter a diferença exata de 30 por comparação retroativa das coortes publicadas usando apenas estas tabelas. A captura de grupo originalmente publicada tem 2964; duas capturas rejeitadas têm grupo 2964 e soma 2975. As enumerações posteriores são feitas em instantes diferentes (2973 e 2976), não constituem reconstrução histórica completa.
+
+## Próxima correção
+Registrar classificação sanitizada da falha HTTP por etapa e código, sem conteúdo de cliente nem credenciais; distinguir 422 de 429/5xx; evitar repetição automática de requisições 422 idênticas sem diagnóstico. Fazer uma única validação controlada de contrato do endpoint com a integração autorizada; não alterar escopo para forçar igualdade. Persistir coortes por data e período a partir de uma mesma referência de origem, com IDs deduplicados, prova de autoria e encerramento, antes de publicação. Não iniciar nova coleta extensa antes de corrigir a falha. Worker V2 segue pendente; não alterar Telefone ou autenticação.
