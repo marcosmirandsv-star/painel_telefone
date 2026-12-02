@@ -149,7 +149,13 @@ const SCOPE={
 } as const
 const EXACT_PILOT:Record<string,{cutoff:string;closedAt:string}>={
  '1088556':{cutoff:'2026-11-06T14:30:57.000Z',closedAt:'2026-11-06T14:30:39.000Z'},
- '1096509':{cutoff:'2026-11-16T15:59:59.000Z',closedAt:'2026-11-16T15:59:56.000Z'}
+ '1096509':{cutoff:'2026-11-16T15:59:59.000Z',closedAt:'2026-11-16T15:59:56.000Z'},
+ '1095970':{cutoff:'2026-11-16T19:00:30.000Z',closedAt:'2026-11-16T19:00:24.000Z'},
+ '1096736':{cutoff:'2026-11-16T19:20:59.000Z',closedAt:'2026-11-16T19:20:31.000Z'},
+ '1097741':{cutoff:'2026-11-17T16:33:43.000Z',closedAt:'2026-11-17T16:33:28.000Z'},
+ '1098478':{cutoff:'2026-11-18T12:25:08.000Z',closedAt:'2026-11-18T12:25:03.000Z'},
+ '1098557':{cutoff:'2026-11-18T13:15:53.000Z',closedAt:'2026-11-18T13:15:49.000Z'},
+ '1098046':{cutoff:'2026-11-18T21:01:56.000Z',closedAt:'2026-11-18T21:01:30.000Z'}
 }
 type Allowed=keyof typeof SCOPE
 const json=(body:unknown,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}})
@@ -203,7 +209,7 @@ export async function POST(request:Request){
    }
    if(target&&(!verifiedExact||!verifiedLedgerVersion))return null
    const claimed=target&&verifiedExact&&verifiedLedgerVersion
-    ?await admin.rpc('claim_vision360_exact_pilot_20261202',{p_ticket:id,p_rating_hash:SCOPE[id].hash,p_exact_rated_at:verifiedExact.cutoff,p_closed_at:verifiedExact.closedAt,p_last_message_id:verifiedExact.lastMessageId,p_last_public_at:verifiedExact.lastMessageAt,p_ledger_version:verifiedLedgerVersion})
+    ?await admin.rpc(id==='1088556'||id==='1096509'?'claim_vision360_exact_pilot_20261202':'claim_vision360_exact_batch_20261202',{p_ticket:id,p_rating_hash:SCOPE[id].hash,p_exact_rated_at:verifiedExact.cutoff,p_closed_at:verifiedExact.closedAt,p_last_message_id:verifiedExact.lastMessageId,p_last_public_at:verifiedExact.lastMessageAt,p_ledger_version:verifiedLedgerVersion})
     :await admin.rpc('claim_vision360_batch20_work',{p_ticket:id,p_rating_hash:SCOPE[id].hash})
    if(claimed.error)throw Error('claim_unavailable')
    if(!Array.isArray(claimed.data)||claimed.data.length!==1)return null
