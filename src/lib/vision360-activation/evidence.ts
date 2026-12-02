@@ -32,6 +32,8 @@ export function preparePilotEvidence(input: {
   ratedAt: string
   analystName: string
   historyComplete: boolean
+  /** Exact cutoff is supplied only after server-side proof. */
+  verifiedExactCutoff?: string
   verifiedAttachmentIds?: readonly string[]
 }): PreparedEvidence {
   const gaps: string[] = []
@@ -40,8 +42,10 @@ export function preparePilotEvidence(input: {
   if (!identity(input.analystName)) addGap('analyst_identity_missing')
   const rated = timestamp(input.ratedAt)
   if (!Number.isFinite(rated)) addGap('rating_timestamp_invalid')
-  // Ratings have minute precision. Even a message earlier in the same minute is excluded.
-  const cutoff = Number.isFinite(rated) ? Math.floor(rated / 60000) * 60000 : NaN
+  // Keep the conservative minute cutoff unless exact timing was independently verified.
+  const exact = input.verifiedExactCutoff === undefined ? null : timestamp(input.verifiedExactCutoff)
+  if (exact !== null && (!Number.isFinite(exact) || Math.floor(exact / 60000) !== Math.floor(rated / 60000))) addGap('exact_cutoff_invalid')
+  const cutoff = Number.isFinite(rated) ? (exact !== null && Number.isFinite(exact) && Math.floor(exact / 60000) === Math.floor(rated / 60000) ? exact : Math.floor(rated / 60000) * 60000) : NaN
   if (!Array.isArray(input.messages)) addGap('messages_missing')
   const messages: PilotMessage[] = []
   const ids = new Set<string>()
