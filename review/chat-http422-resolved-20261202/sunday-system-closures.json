@@ -1,0 +1,290 @@
+[
+  {
+    "ticket_id": "1123627",
+    "reported_owner_id": 23,
+    "http_status": 200,
+    "events": [
+      {
+        "id": 398432,
+        "new": "Resolvido",
+        "old": "Pendente",
+        "actor": null,
+        "field": "status",
+        "actor_type": "system",
+        "created_at": "2026-11-29T12:20:08+00:00"
+      }
+    ]
+  },
+  {
+    "ticket_id": "1122272",
+    "reported_owner_id": 48,
+    "http_status": 200,
+    "events": [
+      {
+        "id": 398418,
+        "new": "Resolvido",
+        "old": "Pendente",
+        "actor": null,
+        "field": "status",
+        "actor_type": "system",
+        "created_at": "2026-11-29T12:10:08+00:00"
+      }
+    ]
+  },
+  {
+    "ticket_id": "1097011",
+    "reported_owner_id": 48,
+    "http_status": 200,
+    "events": [
+      {
+        "id": 398398,
+        "new": "Resolvido",
+        "old": "Pendente",
+        "actor": null,
+        "field": "status",
+        "actor_type": "system",
+        "created_at": "2026-11-29T12:05:07+00:00"
+      }
+    ]
+  },
+  {
+    "ticket_id": "1122725",
+    "reported_owner_id": 48,
+    "http_status": 200,
+    "events": [
+      {
+        "id": 398493,
+        "new": "Resolvido",
+        "old": "Pendente",
+        "actor": null,
+        "field": "status",
+        "actor_type": "system",
+        "created_at": "2026-11-29T12:35:06+00:00"
+      }
+    ]
+  },
+  {
+    "ticket_id": "1122826",
+    "reported_owner_id": 48,
+    "http_status": 200,
+    "events": [
+      {
+        "id": 398331,
+        "new": "Resolvido",
+        "old": "Pendente",
+        "actor": null,
+        "field": "status",
+        "actor_type": "system",
+        "created_at": "2026-11-29T11:45:06+00:00"
+      }
+    ]
+  },
+  {
+    "ticket_id": "1123519",
+    "reported_owner_id": 48,
+    "http_status": 200,
+    "events": [
+      {
+        "id": 398351,
+        "new": "Resolvido",
+        "old": "Pendente",
+        "actor": null,
+        "field": "status",
+        "actor_type": "system",
+        "created_at": "2026-11-29T11:50:07+00:00"
+      }
+    ]
+  },
+  {
+    "ticket_id": "1123632",
+    "reported_owner_id": 23,
+    "http_status": 200,
+    "events": [
+      {
+        "id": 398433,
+        "new": "Resolvido",
+        "old": "Pendente",
+        "actor": null,
+        "field": "status",
+        "actor_type": "system",
+        "created_at": "2026-11-29T12:20:08+00:00"
+      }
+    ]
+  },
+  {
+    "ticket_id": "1123825",
+    "reported_owner_id": 48,
+    "http_status": 200,
+    "events": [
+      {
+        "id": 398617,
+        "new": "Resolvido",
+        "old": "Pendente",
+        "actor": null,
+        "field": "status",
+        "actor_type": "system",
+        "created_at": "2026-11-29T13:10:08+00:00"
+      }
+    ]
+  },
+  {
+    "ticket_id": "1123969",
+    "reported_owner_id": 23,
+    "http_status": 200,
+    "events": [
+      {
+        "id": 398365,
+        "new": "Resolvido",
+        "old": "Pendente",
+        "actor": null,
+        "field": "status",
+        "actor_type": "system",
+        "created_at": "2026-11-29T11:55:06+00:00"
+      }
+    ]
+  },
+  {
+    "ticket_id": "1123979",
+    "reported_owner_id": 23,
+    "http_status": 200,
+    "events": [
+      {
+        "id": 398434,
+        "new": "Resolvido",
+        "old": "Pendente",
+        "actor": null,
+        "field": "status",
+        "actor_type": "system",
+        "created_at": "2026-11-29T12:20:08+00:00"
+      }
+    ]
+  },
+  {
+    "ticket_id": "1124002",
+    "reported_owner_id": 23,
+    "http_status": 200,
+    "events": [
+      {
+        "id": 398419,
+        "new": "Resolvido",
+        "old": "Pendente",
+        "actor": null,
+        "field": "status",
+        "actor_type": "system",
+        "created_at": "2026-11-29T12:10:08+00:00"
+      }
+    ]
+  },
+  {
+    "ticket_id": "1124008",
+    "reported_owner_id": 48,
+    "http_status": 200,
+    "events": [
+      {
+        "id": 398335,
+        "new": "Resolvido",
+        "old": "Pendente",
+        "actor": null,
+        "field": "status",
+        "actor_type": "system",
+        "created_at": "2026-11-29T11:45:07+00:00"
+      }
+    ]
+  },
+  {
+    "ticket_id": "1124265",
+    "reported_owner_id": 23,
+    "http_status": 200,
+    "events": [
+      {
+        "id": 398469,
+        "new": "Resolvido",
+        "old": "Pendente",
+        "actor": null,
+        "field": "status",
+        "actor_type": "system",
+        "created_at": "2026-11-29T12:30:07+00:00"
+      }
+    ]
+  },
+  {
+    "ticket_id": "1124269",
+    "reported_owner_id": 48,
+    "http_status": 200,
+    "events": [
+      {
+        "id": 398427,
+        "new": "Resolvido",
+        "old": "Pendente",
+        "actor": null,
+        "field": "status",
+        "actor_type": "system",
+        "created_at": "2026-11-29T12:15:07+00:00"
+      }
+    ]
+  },
+  {
+    "ticket_id": "1124331",
+    "reported_owner_id": 48,
+    "http_status": 200,
+    "events": [
+      {
+        "id": 398470,
+        "new": "Resolvido",
+        "old": "Pendente",
+        "actor": null,
+        "field": "status",
+        "actor_type": "system",
+        "created_at": "2026-11-29T12:30:07+00:00"
+      }
+    ]
+  },
+  {
+    "ticket_id": "1124427",
+    "reported_owner_id": 48,
+    "http_status": 200,
+    "events": [
+      {
+        "id": 398653,
+        "new": "Resolvido",
+        "old": "Pendente",
+        "actor": null,
+        "field": "status",
+        "actor_type": "system",
+        "created_at": "2026-11-29T13:20:08+00:00"
+      }
+    ]
+  },
+  {
+    "ticket_id": "1124545",
+    "reported_owner_id": 48,
+    "http_status": 200,
+    "events": [
+      {
+        "id": 398872,
+        "new": "Resolvido",
+        "old": "Pendente",
+        "actor": null,
+        "field": "status",
+        "actor_type": "system",
+        "created_at": "2026-11-29T14:10:08+00:00"
+      }
+    ]
+  },
+  {
+    "ticket_id": "1124614",
+    "reported_owner_id": 48,
+    "http_status": 200,
+    "events": [
+      {
+        "id": 399075,
+        "new": "Resolvido",
+        "old": "Pendente",
+        "actor": null,
+        "field": "status",
+        "actor_type": "system",
+        "created_at": "2026-11-29T15:00:07+00:00"
+      }
+    ]
+  }
+]

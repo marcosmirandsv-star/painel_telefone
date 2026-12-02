@@ -1,0 +1,167 @@
+[
+  {
+    "source_owner_name": "Carlos Lemos",
+    "monthly": 173,
+    "daily": 173,
+    "days": 30,
+    "positives": 65,
+    "daily_positives": 65,
+    "negatives": 2,
+    "daily_negatives": 2,
+    "reconciled": true
+  },
+  {
+    "source_owner_name": "Christian Matozinho",
+    "monthly": 149,
+    "daily": 149,
+    "days": 30,
+    "positives": 36,
+    "daily_positives": 36,
+    "negatives": 3,
+    "daily_negatives": 3,
+    "reconciled": true
+  },
+  {
+    "source_owner_name": "Diego Machado",
+    "monthly": 209,
+    "daily": 209,
+    "days": 30,
+    "positives": 60,
+    "daily_positives": 60,
+    "negatives": 7,
+    "daily_negatives": 7,
+    "reconciled": true
+  },
+  {
+    "source_owner_name": "Igor Siqueira",
+    "monthly": 204,
+    "daily": 204,
+    "days": 30,
+    "positives": 65,
+    "daily_positives": 65,
+    "negatives": 6,
+    "daily_negatives": 6,
+    "reconciled": true
+  },
+  {
+    "source_owner_name": "João Pedro Santana",
+    "monthly": 119,
+    "daily": 119,
+    "days": 30,
+    "positives": 35,
+    "daily_positives": 35,
+    "negatives": 8,
+    "daily_negatives": 8,
+    "reconciled": true
+  },
+  {
+    "source_owner_name": "João Pedro Vianey",
+    "monthly": 350,
+    "daily": 350,
+    "days": 30,
+    "positives": 153,
+    "daily_positives": 153,
+    "negatives": 5,
+    "daily_negatives": 5,
+    "reconciled": true
+  },
+  {
+    "source_owner_name": "João Vitor Almeida",
+    "monthly": 105,
+    "daily": 105,
+    "days": 30,
+    "positives": 29,
+    "daily_positives": 29,
+    "negatives": 4,
+    "daily_negatives": 4,
+    "reconciled": true
+  },
+  {
+    "source_owner_name": "Karolyne Moreira",
+    "monthly": 299,
+    "daily": 299,
+    "days": 30,
+    "positives": 88,
+    "daily_positives": 88,
+    "negatives": 9,
+    "daily_negatives": 9,
+    "reconciled": true
+  },
+  {
+    "source_owner_name": "Mario Junior",
+    "monthly": 184,
+    "daily": 184,
+    "days": 30,
+    "positives": 58,
+    "daily_positives": 58,
+    "negatives": 3,
+    "daily_negatives": 3,
+    "reconciled": true
+  },
+  {
+    "source_owner_name": "Maycon Oliveira",
+    "monthly": 168,
+    "daily": 168,
+    "days": 30,
+    "positives": 35,
+    "daily_positives": 35,
+    "negatives": 4,
+    "daily_negatives": 4,
+    "reconciled": true
+  },
+  {
+    "source_owner_name": "Miguel Augusto",
+    "monthly": 167,
+    "daily": 167,
+    "days": 30,
+    "positives": 42,
+    "daily_positives": 42,
+    "negatives": 5,
+    "daily_negatives": 5,
+    "reconciled": true
+  },
+  {
+    "source_owner_name": "Paulo Victor",
+    "monthly": 253,
+    "daily": 253,
+    "days": 30,
+    "positives": 82,
+    "daily_positives": 82,
+    "negatives": 9,
+    "daily_negatives": 9,
+    "reconciled": true
+  },
+  {
+    "source_owner_name": "Polliana Santana",
+    "monthly": 116,
+    "daily": 116,
+    "days": 30,
+    "positives": 37,
+    "daily_positives": 37,
+    "negatives": 5,
+    "daily_negatives": 5,
+    "reconciled": true
+  },
+  {
+    "source_owner_name": "Thiago Reis",
+    "monthly": 266,
+    "daily": 266,
+    "days": 30,
+    "positives": 112,
+    "daily_positives": 112,
+    "negatives": 7,
+    "daily_negatives": 7,
+    "reconciled": true
+  },
+  {
+    "source_owner_name": "Vanessa Silva",
+    "monthly": 165,
+    "daily": 165,
+    "days": 30,
+    "positives": 43,
+    "daily_positives": 43,
+    "negatives": 8,
+    "daily_negatives": 8,
+    "reconciled": true
+  }
+]
