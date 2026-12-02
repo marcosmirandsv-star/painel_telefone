@@ -27,6 +27,10 @@
     {
       "path": "/api/clickdesk/vision360-auto/6",
       "schedule": "0 0 * * *"
+    },
+    {
+      "path": "/api/clickdesk/vision360-same-second-recovery",
+      "schedule": "0 21 * * *"
     }
   ]
 }
