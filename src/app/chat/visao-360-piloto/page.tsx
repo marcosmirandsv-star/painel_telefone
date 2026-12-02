@@ -4,12 +4,12 @@ import {useEffect,useState} from 'react'
 import {supabase} from '@/lib/supabase'
 
 type Ticket={ticket_id:string;status:string;attempts:number;error_code:string|null;completed_at:string|null;manual:{status:string;worker_http_status:number|null}|null}
-const names:Record<string,string>={'1088556':'Thiago Reis — Neutro','1096509':'Karolyne Moreira — Bom'}
-const labels:Record<string,string>={pending:'Pendente',processing:'Processando',done:'Concluído',failed:'Falhou',running:'Em andamento',not_pending:'Não admitido pelo executor',unconfirmed:'Resultado não confirmado'}
-async function call(method:'GET'|'POST',id?:string){
+const names:Record<string,string>={'1088556':'Thiago Reis — Neutro','1096509':'Karolyne Moreira — Bom','1096736':'Karolyne Moreira — Ótimo · retomada isolada'}
+const labels:Record<string,string>={pending:'Pendente',processing:'Processando',done:'Concluído',failed:'Falhou',running:'Em andamento',not_pending:'Não admitido pelo executor',not_admitted:'Não admitido pela proteção',stopped:'Interrompido',expired:'Janela encerrada',unconfirmed:'Resultado não confirmado'}
+async function call(method:'GET'|'POST',id?:string,recovery=false){
  const {data:{session}}=await supabase.auth.getSession()
  if(!session?.access_token)throw Error('Entre no painel com seu perfil Master.')
- const r=await fetch('/api/clickdesk/vision360-manual-pilot',{method,cache:'no-store',headers:{Authorization:'Bearer '+session.access_token,...(method==='POST'?{'Content-Type':'application/json'}:{})},...(method==='POST'?{body:JSON.stringify({ticket_id:id})}:{})})
+ const r=await fetch(recovery||id==='1096736'?'/api/clickdesk/vision360-same-second-recovery':'/api/clickdesk/vision360-manual-pilot',{method,cache:'no-store',headers:{Authorization:'Bearer '+session.access_token,...(method==='POST'?{'Content-Type':'application/json'}:{})},...(method==='POST'?{body:JSON.stringify({ticket_id:id})}:{})})
  const body=await r.json()
  if(!r.ok)throw Error(body.erro??body.message??'Resultado não confirmado. Atualize o estado; não repita o acionamento.')
  return body
@@ -20,7 +20,7 @@ export default function Vision360PilotPage(){
  const [notice,setNotice]=useState('')
  async function refresh(){
   setBusy(true)
-  try{const r=await call('GET');setTickets(r.tickets);setNotice('')}
+  try{const [r,rr]=await Promise.all([call('GET'),call('GET',undefined,true)]);setTickets([...r.tickets,...rr.tickets]);setNotice('')}
   catch(e){setTickets([]);setNotice(e instanceof Error?e.message:'Não foi possível consultar o piloto.')}
   finally{setBusy(false)}
  }
@@ -32,12 +32,12 @@ export default function Vision360PilotPage(){
   let message=''
   try{const r=await call('POST',ticket.ticket_id);message='Resultado: '+(labels[r.status]??'Não confirmado')+'.'}
   catch(e){message=e instanceof Error?e.message:'Resultado não confirmado.'}
-  try{const r=await call('GET');setTickets(r.tickets)}catch{setTickets([])}
+  try{const [r,rr]=await Promise.all([call('GET'),call('GET',undefined,true)]);setTickets([...r.tickets,...rr.tickets])}catch{setTickets([])}
   setNotice(message);setBusy(false)
  }
  return <main className="mx-auto w-full max-w-3xl space-y-5 p-6">
   <Link href="/chat" className="text-sm underline">Voltar ao Chat</Link>
-  <header><p className="text-sm opacity-70">Gestão · Visão 360º</p><h1 className="text-2xl font-semibold">Processamento individual — piloto</h1><p className="mt-2 text-sm opacity-80">Acesso Master. Dois tickets de novembro de 2026. Um acionamento por ticket, sem alteração do CSAT ou dos indicadores.</p></header>
+  <header><p className="text-sm opacity-70">Gestão · Visão 360º</p><h1 className="text-2xl font-semibold">Processamento individual — piloto</h1><p className="mt-2 text-sm opacity-80">Acesso Master. Pilotos de novembro de 2026 e retomada isolada do ticket 1096736. Um acionamento por ticket, sem alteração do CSAT ou dos indicadores.</p></header>
   <button className="rounded-md border px-4 py-2 text-sm disabled:opacity-50" disabled={busy} onClick={()=>void refresh()}>Atualizar estado</button>
   {notice&&<p role="status" className="rounded-md border p-3 text-sm">{notice}</p>}
   {tickets.map(t=><article key={t.ticket_id} className="space-y-3 rounded-xl border p-4">

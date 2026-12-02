@@ -24,6 +24,13 @@ export function proveExactRating(input) {
  const author=v=>norm(typeof v.author==='string'?v.author:obj(v.author).name??v.author_name);
  const human=v=>['agent','human'].includes(norm(v.author_type??obj(v.author).type))&&norm(v.visibility)==='public'&&v.public!==false&&v.is_public!==false&&v.is_bot!==true&&obj(v.author).is_bot!==true;
  if(m.length!==1||!human(m[0])||author(m[0])!==norm(c.analystName)||at(m[0].created_at??m[0].timestamp)!==message||!(message<=end&&end<exact))return fail('message_or_chronology_unverified');
- if(rows.some(v=>at(v.created_at??v.timestamp)===null)||rows.some(v=>human(v)&&String(v.id)!==c.lastMessageId&&at(v.created_at??v.timestamp)>=message&&at(v.created_at??v.timestamp)<exact))return fail('last_human_unverified');
+ // The source records messages at finite timestamp precision. A same-time
+ // cluster from the verified closing analyst is not an authorship conflict.
+ // Never infer intra-cluster ordering from message IDs. A different author,
+ // conflicting author identifier, or any strictly later human still blocks.
+ const authorId=v=>{const raw=v.author_id??obj(v.author).id;return typeof raw==='string'||typeof raw==='number'?String(raw):''};
+ const tied=rows.filter(v=>human(v)&&String(v.id)!==c.lastMessageId&&at(v.created_at??v.timestamp)===message);
+ const sameAuthor=v=>author(v)===norm(c.analystName)&&(!authorId(v)&&!authorId(m[0])||!!authorId(v)&&authorId(v)===authorId(m[0]));
+ if(rows.some(v=>at(v.created_at??v.timestamp)===null)||tied.some(v=>!sameAuthor(v))||rows.some(v=>human(v)&&at(v.created_at??v.timestamp)>message&&at(v.created_at??v.timestamp)<exact))return fail('last_human_unverified');
  return {ok:true,cutoff:new Date(exact).toISOString(),closedAt:new Date(end).toISOString(),lastMessageAt:new Date(message).toISOString(),sourceVersion:first.updated_at,ratingHash:c.ratingHash,score:s.rating};
 }
