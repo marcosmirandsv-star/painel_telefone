@@ -5,7 +5,7 @@ CREATE TABLE public.clickdesk_neutral_vercel_pilot_runs(
  finished_at timestamptz,
  error_code text,
  result jsonb,
- CHECK((status='running' AND finished_at IS NULL AND result IS NULL AND error_code IS NULL) OR (status='done' AND finished_at IS NOT NULL AND result IS NOT NULL AND result->>'exclusion_eligible'='false' AND error_code IS NULL) OR (status='stopped' AND finished_at IS NOT NULL AND error_code IS NOT NULL AND result IS NULL))
+ CHECK((status='running' AND finished_at IS NULL AND result IS NULL AND error_code IS NULL) OR (status='done' AND finished_at IS NOT NULL AND result IS NOT NULL AND jsonb_typeof(result)='object' AND (result->'exclusion_eligible') IS NOT DISTINCT FROM 'false'::jsonb AND error_code IS NULL) OR (status='stopped' AND finished_at IS NOT NULL AND error_code IS NOT NULL AND result IS NULL))
 );
 ALTER TABLE public.clickdesk_neutral_vercel_pilot_runs ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.clickdesk_neutral_vercel_pilot_runs FROM PUBLIC,anon,authenticated;
