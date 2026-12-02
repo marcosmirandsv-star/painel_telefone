@@ -1519,10 +1519,11 @@ function QualitativeValidationActions({
 
 function ChatMetricHelp({text}:{text:string}){return <details className="relative ml-1 inline-block align-middle"><summary className="cursor-pointer list-none text-xs text-cyan-300" aria-label="Entender indicador">ⓘ</summary><p className="absolute left-0 top-5 z-20 w-64 rounded-lg border border-white/10 bg-slate-950 p-3 text-xs font-normal leading-5 text-slate-300 shadow-xl">{text}</p></details>}
 
-function ChatSharedPerformanceSummary({ metric, csatGoal, dailyAvailable = true }: {
+function ChatSharedPerformanceSummary({ metric, csatGoal, dailyAvailable = true, resolvedBasis = false }: {
   metric: ClickDeskPersistedAggregate & { today?: ClickDeskPersistedAggregate } | null
   csatGoal: number
   dailyAvailable?: boolean
+  resolvedBasis?: boolean
 }) {
   const accumulated = metric
   const today = metric?.today ?? null
@@ -1546,12 +1547,12 @@ function ChatSharedPerformanceSummary({ metric, csatGoal, dailyAvailable = true 
               {metric.csat_original!==undefined&&<details className="mt-2 text-xs text-slate-400"><summary className="cursor-pointer">CSAT original e ajustes</summary><p className="mt-2">Original: {metric.csat_original===null?'—':formatChatPercent(metric.csat_original)} · {metric.excluded_neutrals??0} neutro(s) externo(s) retirado(s) apenas do CSAT ajustado. As {metric.reviews} avaliações permanecem na participação; {metric.neutral_pending??0} neutro(s) aguardam revisão.</p></details>}
               <div className="mt-3 grid gap-4 lg:grid-cols-3">
                 <div className="rounded-xl border border-white/10 bg-slate-950/40 p-5">
-                  <p className="text-sm text-slate-400">Atendimentos <ChatMetricHelp text="Total de Recebidos no cabeçalho do relatório ClickDesk, filtrado por este analista, pelas filas ERP/Fiscal e pelo intervalo selecionado." /></p>
+                  <p className="text-sm text-slate-400">{resolvedBasis ? 'Tickets resolvidos' : 'Atendimentos'} <ChatMetricHelp text={resolvedBasis ? "Total de Resolvidos no relatório ClickDesk, filtrado por este analista, pelas filas ERP/Fiscal e pelo intervalo selecionado." : "Volume de atendimentos conforme a metodologia do intervalo selecionado."} /></p>
                   <strong className="mt-2 block text-3xl tabular-nums text-slate-100">
                     {formatChatCount(accumulated?.attendances ?? 0)}
                   </strong>
                   <div className="mt-4 flex items-center justify-between gap-4 border-t border-white/10 pt-3 text-sm">
-                    <span className="text-slate-500">Atendimentos hoje</span>
+                    <span className="text-slate-500">{resolvedBasis ? 'Resolvidos hoje' : 'Atendimentos hoje'}</span>
                     <strong className="tabular-nums text-slate-200">
                       {dailyAvailable && today ? formatChatCount(today.attendances) : '—'}
                     </strong>
@@ -2172,7 +2173,7 @@ function ChatAnalystPortal({
               <ul className="mt-2 space-y-1">{metrics.reconciliation.pending.map(item => <li key={item.ticket_id}>Ticket {item.ticket_id}: {reconciliationReason(item.reason)}</li>)}</ul>
               <ul className="mt-2 space-y-1">{metrics.reconciliation.excluded?.map(item => <li key={item.ticket_id}>Ticket {item.ticket_id}: {reconciliationReason(item.reason)}</li>)}</ul>
             </details>}
-            <ChatSharedPerformanceSummary metric={accumulated} csatGoal={csatGoal} dailyAvailable={clickDeskDailyAvailable(metrics) && monthStart<=clickDeskPublicationDay() && monthEnd>=clickDeskPublicationDay()} />
+            <ChatSharedPerformanceSummary metric={accumulated} csatGoal={csatGoal} resolvedBasis={isOfficialClickDeskSource(metrics?.source) && monthStart>='2026-11-01'} dailyAvailable={clickDeskDailyAvailable(metrics) && monthStart<=clickDeskPublicationDay() && monthEnd>=clickDeskPublicationDay()} />
 
             <div id="meu-ranking" className="scroll-mt-24">
               {!podiumContext && <p className="mt-5 text-sm text-slate-400" role="status">Meu ranking: comparação do time aguardando a conferência deste período.</p>}
@@ -2255,15 +2256,6 @@ function ChatAnalystPortal({
         )}
       </section>
 
-      <section id="minhas-avaliacoes" className="panel scroll-mt-24">
-        <h3 className="text-2xl font-bold">Meu desenvolvimento</h3>
-        <p className="section-subtitle">Entenda seus indicadores e consulte as avaliações e evidências disponíveis.</p>
-        {!loading && metrics && !metrics.erro && accumulated && <ChatPerformanceDiagnosticPanel diagnostic={diagnostic} />}
-        {!loading && !metrics?.erro && isOfficialClickDeskSource(metrics?.source) && monthStart>='2026-11-01' && <ChatNeutralReviews start={monthStart} end={monthEnd} analystId={analyst?.id} />}
-        <AnalystReviews key={`${analyst.id}:${monthStart}:${monthEnd}`} start={monthStart} end={monthEnd} analystId={analyst.id}
-        onAnalyze={(id) => void analyzeQualitativeTicket(id)} loadingTicketId={qualitativeLoadingTicketId}
-        renderAnalysis={(id) => qualitativeByTicket[id] && openQualitativeTicketId === id ? <QualitativeAnalysisCard result={qualitativeByTicket[id]} reanalyzing={qualitativeLoadingTicketId === id} audience="analyst" /> : null} />
-      </section>
       <section id="minha-rotina" className={loading || metrics?.erro ? 'hidden' : 'panel scroll-mt-24'}>
         <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
           <div>
@@ -2272,7 +2264,7 @@ function ChatAnalystPortal({
             </p>
             <h3 className="mt-2 text-2xl font-bold">Dias com atendimento</h3>
             <p className="section-subtitle">
-              Clique em um dia para consultar os tickets cuja autoria foi confirmada.
+              Selecione uma data para conferir o volume e consultar os tickets com autoria confirmada. Dias sem registro não comprovam ausência ou folga.
             </p>
           </div>
           <div className="flex flex-wrap gap-2 self-start">
@@ -2461,6 +2453,20 @@ function ChatAnalystPortal({
         )}
       </section>
 
+      <section id="minhas-avaliacoes" className="panel scroll-mt-24">
+        <h3 className="text-2xl font-bold">Meu desenvolvimento</h3>
+        <p className="section-subtitle">Entenda seus indicadores e consulte as avaliações e evidências disponíveis.</p>
+        {!loading && metrics && !metrics.erro && accumulated && <ChatPerformanceDiagnosticPanel diagnostic={diagnostic} />}
+        {!loading && !metrics?.erro && isOfficialClickDeskSource(metrics?.source) && monthStart>='2026-11-01' && (
+          <details className="mt-4 rounded-lg border border-white/10 p-3">
+            <summary className="cursor-pointer text-sm font-semibold">Avaliações neutras · auditoria e critérios</summary>
+            <ChatNeutralReviews start={monthStart} end={monthEnd} analystId={analyst?.id} />
+          </details>
+        )}
+        <AnalystReviews key={`${analyst.id}:${monthStart}:${monthEnd}`} start={monthStart} end={monthEnd} analystId={analyst.id}
+        onAnalyze={(id) => void analyzeQualitativeTicket(id)} loadingTicketId={qualitativeLoadingTicketId}
+        renderAnalysis={(id) => qualitativeByTicket[id] && openQualitativeTicketId === id ? <QualitativeAnalysisCard result={qualitativeByTicket[id]} reanalyzing={qualitativeLoadingTicketId === id} audience="analyst" /> : null} />
+      </section>
       <details id="minha-evolucao" className={loading ? 'hidden' : 'panel scroll-mt-24'}>
         <summary className="cursor-pointer text-lg font-bold text-slate-100">Histórico mensal · ClickDesk <span className="ml-2 text-xs font-normal text-slate-400">Consultar evolução</span></summary>
         <p className="section-subtitle">
