@@ -480,6 +480,7 @@ type ClickDeskPersistedMetrics = {
       daily: Array<ClickDeskPersistedAggregate & { date: string }>
     }
   >
+  official_ranking?: CanonicalChatRankingRow[]
   self_podium_context?: {
     team_average_attendances: number
     team_analysts_with_data: number
@@ -524,6 +525,19 @@ type ClickDeskPersistedMetrics = {
     note: string
   }
   erro?: string
+}
+
+type CanonicalChatRankingRow = NonNullable<ClickDeskPersistedMetrics['self_podium_context']> & {
+  scope_id: string
+  analyst_id: string
+  team_id: string
+  attendances: number
+  positive_reviews: number
+  negative_reviews: number
+  excluded_neutrals: number
+  csat: number | null
+  review_percentage: number | null
+  excluded: boolean
 }
 
 type ClickDeskDailyTicket = {
@@ -3871,7 +3885,9 @@ function ChatModuleDashboard({
       return matchesTeam && matchesPeriod
     })
     .sort((a, b) => a.position - b.position)
-  const chatRanking = buildChatRanking(visibleMetrics, averageTickets, excludedChatAnalystIds)
+  const useCanonicalAuditRanking = liveChatAnalysis && chatAuditPeriod.start >= '2026-11-01'
+  const canonicalAuditRanking = useCanonicalAuditRanking ? canonicalRankingView(visibleMetrics,clickDeskPersistedMetrics?.official_ranking,selectedTeamId) : null
+  const chatRanking = useCanonicalAuditRanking ? canonicalAuditRanking?.items ?? [] : buildChatRanking(visibleMetrics, averageTickets, excludedChatAnalystIds)
   const calculatedChatRanking = chatRanking.filter((item) => !item.excluded)
   const manualPodiumEligibleIds = new Set(
     chatRanking.filter((item) => item.eligible).map((item) => item.metric.analyst_id),
@@ -4077,7 +4093,9 @@ function ChatModuleDashboard({
   const chatReportCalculationMetrics = chatReportMetrics.filter(
     (metric) => !chatReportExcludedIds.has(metric.analyst_id),
   )
-  const chatReportAverageTickets = chatReportCalculationMetrics.length
+  const useCanonicalReportRanking = chatReportPeriod.start >= '2026-11-01' && !clickDeskReportHasOfficialSnapshot
+  const canonicalReportRanking = useCanonicalReportRanking ? canonicalRankingView(chatReportMetrics,clickDeskPersistedMetrics?.official_ranking,selectedTeamId) : null
+  const chatReportAverageTickets = useCanonicalReportRanking ? canonicalReportRanking?.average ?? 0 : chatReportCalculationMetrics.length
     ? round(
         chatReportCalculationMetrics.reduce(
           (sum, metric) => sum + Number(metric.total_tickets),
@@ -4086,7 +4104,7 @@ function ChatModuleDashboard({
       )
     : 0
   const chatReportVolumeReference = Math.ceil(chatReportAverageTickets)
-  const chatReportRanking = buildChatRanking(
+  const chatReportRanking = useCanonicalReportRanking ? canonicalReportRanking?.items ?? [] : buildChatRanking(
     chatReportMetrics,
     chatReportAverageTickets,
     chatReportExcludedIds,
@@ -5968,10 +5986,12 @@ function ChatModuleDashboard({
     ? chat2CurrentTeamTotals.reviewPercentage
     : calculateChatAverage(chat2TeamMetrics, 'review_percentage')
   const chat2TeamTickets = chat2TeamMetrics.reduce((sum, metric) => sum + Number(metric.total_tickets), 0)
-  const chat2TeamAverageTickets = chat2TeamMetrics.length ? round(chat2TeamTickets / chat2TeamMetrics.length) : 0
-  const chat2Ranking = buildChatRanking(chat2TeamMetrics, chat2TeamAverageTickets, new Set<string>())
+  const useCanonicalTeamRanking = chat2SelectedPeriod.start >= '2026-11-01'
+  const canonicalTeamRanking = useCanonicalTeamRanking && chat2SelectedMetric ? canonicalRankingView(chat2TeamMetrics,clickDeskPersistedMetrics?.official_ranking,chat2SelectedMetric.team_id) : null
+  const chat2TeamAverageTickets = useCanonicalTeamRanking ? canonicalTeamRanking?.average ?? 0 : chat2TeamMetrics.length ? round(chat2TeamTickets / chat2TeamMetrics.length) : 0
+  const chat2Ranking = useCanonicalTeamRanking ? canonicalTeamRanking?.items ?? [] : buildChatRanking(chat2TeamMetrics, chat2TeamAverageTickets, new Set<string>())
   const chat2RankingPosition = chat2SelectedMetric
-    ? chat2Ranking.findIndex((item) => item.metric.analyst_id === chat2SelectedMetric.analyst_id) + 1
+    ? (useCanonicalTeamRanking ? (clickDeskPersistedMetrics?.official_ranking?.find(r=>r.scope_id===chat2SelectedMetric.team_id&&r.analyst_id===chat2SelectedMetric.analyst_id)?.position ?? 0) : chat2Ranking.findIndex((item) => item.metric.analyst_id === chat2SelectedMetric.analyst_id) + 1)
     : 0
   const chat2AnalystTrend = chat2SelectedMetric
     ? metrics
@@ -6706,7 +6726,11 @@ function ChatModuleDashboard({
               </div>
             </div>
             {sharedIndividualSelection.ambiguous && <p className="mt-3 text-sm text-amber-200">Mais de uma fila encontrada para o analista. Resumo indisponível até a conferência; nenhuma soma automática foi realizada.</p>}
-            <ChatSharedPerformanceSummary metric={sharedIndividualSelection.row} csatGoal={Number(sharedIndividualPerson?.csat_goal ?? 90)} dailyAvailable={clickDeskDailyAvailable(clickDeskPersistedMetrics) && chat2D1InRange} />
+            <ChatSharedPerformanceSummary metric={sharedIndividualSelection.row} csatGoal={Number(sharedIndividualPerson?.csat_goal ?? 90)} resolvedBasis={isOfficialClickDeskSource(clickDeskPersistedMetrics?.source)&&chat2SelectedPeriod.start>='2026-11-01'} dailyAvailable={clickDeskDailyAvailable(clickDeskPersistedMetrics) && chat2D1InRange} />
+            {chat2SelectedPeriod.start>='2026-11-01' && sharedIndividualSelection.row && (() => {
+              const row=clickDeskPersistedMetrics?.official_ranking?.find(r=>r.analyst_id===sharedIndividualSelection.row?.analyst_id&&r.scope_id===r.team_id)
+              return <div className="mt-4 rounded-xl border border-white/10 p-4"><h4 className="font-semibold">Ranking do time · mesma fonte do analista</h4>{row?<p className="mt-2 text-sm">{row.position===null?'Sem classificação':row.position+'º de '+row.total_ranked} · {row.eligible?'Elegível':'Não elegível'} · média {formatPercentNumber(row.team_average_attendances)} · {row.criteria.completed} de 3 critérios</p>:<p className="mt-2 text-sm text-slate-400">Ranking aguardando conciliação do período.</p>}</div>
+            })()}
             {isOfficialClickDeskSource(clickDeskPersistedMetrics?.source) && chat2SelectedPeriod.start>='2026-11-01' && <ChatNeutralReviews start={chat2SelectedPeriod.start} end={chat2SelectedPeriod.end} analystId={chat2SelectedPersistedAnalyst?.analyst_id} teamId={selectedTeamId==='all'?null:selectedTeamId} />}
           </section>
           {sharedIndividualPerson && sharedIndividualSelection.row && (
@@ -7060,7 +7084,7 @@ function ChatModuleDashboard({
                   <div className="rounded-lg bg-slate-900 px-4 py-3 text-sm">
                     <p className="text-slate-400">Posição no ranking do time</p>
                     <strong className="mt-1 block text-xl tabular-nums">
-                      {chat2RankingPosition > 0 ? chat2RankingPosition + 'º de ' + chat2Ranking.length : '—'}
+                      {chat2RankingPosition > 0 && (!useCanonicalTeamRanking || canonicalTeamRanking) ? chat2RankingPosition + 'º de ' + chat2Ranking.filter(item=>!item.excluded).length : '—'}
                     </strong>
                   </div>
                 </div>
@@ -7133,7 +7157,7 @@ function ChatModuleDashboard({
                       </div>
                       <div className="flex items-center justify-between gap-4">
                         <span className="text-slate-400">Média de atendimentos</span>
-                        <strong className="tabular-nums">{formatChatCount(chat2TeamAverageTickets)}</strong>
+                        <strong className="tabular-nums">{useCanonicalTeamRanking&&!canonicalTeamRanking?'—':formatChatCount(chat2TeamAverageTickets)}</strong>
                       </div>
                     </div>
                   </div>
@@ -7815,13 +7839,14 @@ function ChatModuleDashboard({
         )}
       </section>
 
+      {chatActiveTab==='analysis' && useCanonicalAuditRanking && !canonicalAuditRanking && <p role="status" className="text-sm text-amber-200">Ranking oficial aguardando a conciliação do período. Nenhuma classificação estimada.</p>}
       <CriteriaLegend
-        hidden={chatActiveTab !== 'analysis'}
+        hidden={chatActiveTab !== 'analysis' || (useCanonicalAuditRanking && !canonicalAuditRanking)}
         title="Critérios do pódio do chat"
         items={[
           'CSAT mínimo de 90%',
           'Avaliações a partir de 25%',
-          `Volume igual ou acima da média da equipe (${formatChatCount(averageTickets)} atendimentos)`,
+          `Volume igual ou acima da média da equipe (${formatChatCount(canonicalAuditRanking?.average??averageTickets)} atendimentos)`,
         ]}
       />
 
@@ -9005,6 +9030,7 @@ function ChatModuleDashboard({
           <div>
             <p className="workspace-eyebrow">Reconhecimento</p>
             <h2 className="section-title">{chatReportInProgress ? 'Prévia do pódio do chat' : 'Pódio final do chat'}</h2>
+            {useCanonicalReportRanking&&!canonicalReportRanking&&<p className="text-sm text-amber-200" role="status">Ranking oficial aguardando conciliação do período. Não há classificação estimada.</p>}
             <p className="section-subtitle">
               O ranking automático define os elegíveis. O ajuste manual pode reorganizar a ordem entre eles, mas não coloca no pódio quem deixou de cumprir os critérios.
             </p>
@@ -11736,6 +11762,25 @@ function buildChatMetricRowsFromSheets({
       }
     })
     .filter((record): record is ChatMetricImportRecord => Boolean(record))
+}
+
+// Presentation only: never recalculate a current official ranking in the browser.
+function canonicalRankingView(metrics: ChatMonthlyMetric[], rows: CanonicalChatRankingRow[] | undefined, scope: string) {
+  const scoped = (rows ?? []).filter(row => row.scope_id === scope)
+  if (!scoped.length || scoped.length !== metrics.length || new Set(scoped.map(row=>row.analyst_id)).size !== scoped.length) return null
+  const items = scoped.flatMap(row => {
+    const metric = metrics.find(item=>item.analyst_id===row.analyst_id)
+    if (!metric || Number(metric.total_tickets)!==row.attendances || Number(metric.positive_reviews)!==row.positive_reviews ||
+      Number(metric.negative_reviews)!==row.negative_reviews || Number(metric.csat)!==Number(row.csat??0) ||
+      Number(metric.review_percentage)!==Number(row.review_percentage??0)) return []
+    const reasons: string[]=[]
+    if(!row.criteria.csat_met) reasons.push('CSAT abaixo de 90%')
+    if(!row.criteria.review_met) reasons.push('avaliações abaixo de 25%')
+    if(!row.criteria.volume_met) reasons.push('volume abaixo da referência mínima ('+Math.ceil(row.criteria.volume_min)+' atend.)')
+    if(row.excluded) reasons.push('desconsiderado do período por exceção operacional')
+    return [{metric,eligible:row.eligible,excluded:row.excluded,reasons}]
+  })
+  return items.length===scoped.length?{items,average:scoped[0].team_average_attendances}:null
 }
 
 function buildChatRanking(
