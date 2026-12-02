@@ -29,7 +29,7 @@ begin
  token:=gen_random_uuid();
  insert into vision360_batch_private.attempts(lease_token,ticket_id,attempt_no,started_day,status) values(token,p_ticket,w.attempts+1,today,'processing');
  return query update public.clickdesk_360_work_queue q set status='processing',attempts=q.attempts+1,lease_token=token,lease_until=clock_timestamp()+interval '5 minutes',error_code=null,updated_at=clock_timestamp() where q.ticket_id=p_ticket and q.status=w.status and q.attempts=w.attempts and q.lease_token is null returning q.*;
-end $function$
+end $function$;
 
 REVOKE ALL ON FUNCTION public.claim_vision360_exact_pilot_20261202(text,text,timestamptz,timestamptz,text,timestamptz,text) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.claim_vision360_exact_pilot_20261202(text,text,timestamptz,timestamptz,text,timestamptz,text) TO service_role;
