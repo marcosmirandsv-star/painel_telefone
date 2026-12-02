@@ -37,14 +37,7 @@ type DailyMetricRow = {
   neutral_pending?: number
 }
 
-type Aggregate = {
-  attendances: number
-  positive_reviews: number
-  negative_reviews: number
-  reviews: number
-  csat: number | null
-  review_percentage: number | null
-}
+type Aggregate = ReturnType<typeof chatMetricTotals>
 
 function businessDate(timestamp: string) {
   const date = new Date(timestamp)
