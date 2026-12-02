@@ -23,8 +23,9 @@ export const chatManagementNavigation: PerformanceNavGroup[] = [
 export const chatAnalystNavigation: PerformanceNavGroup[] = [
   { label: 'Meu acompanhamento', items: [
     { id: 'my-result', label: 'Meu resultado', description: 'Metas e indicadores pessoais', icon: 'activity', href: '#meu-resultado' },
-    { id: 'my-ratings', label: 'Minhas avaliações', description: 'Notas e leitura dos tickets', icon: 'message', href: '#minhas-avaliacoes' },
+    { id: 'my-ranking', label: 'Meu ranking', description: 'Posição e critérios do pódio', icon: 'target', href: '#meu-ranking' },
     { id: 'my-days', label: 'Meus dias', description: 'Atendimentos por data', icon: 'calendar', href: '#minha-rotina' },
+    { id: 'my-ratings', label: 'Meu desenvolvimento', description: 'Avaliações e leitura dos tickets', icon: 'message', href: '#minhas-avaliacoes' },
     { id: 'my-history', label: 'Minha evolução', description: 'Comparar competências ClickDesk', icon: 'chart', href: '#minha-evolucao' },
   ] },
   { label: 'Consulta histórica', items: [

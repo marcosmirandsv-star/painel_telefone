@@ -37,14 +37,7 @@ type DailyMetricRow = {
   neutral_pending?: number
 }
 
-type Aggregate = {
-  attendances: number
-  positive_reviews: number
-  negative_reviews: number
-  reviews: number
-  csat: number | null
-  review_percentage: number | null
-}
+type Aggregate = ReturnType<typeof chatMetricTotals>
 
 function businessDate(timestamp: string) {
   const date = new Date(timestamp)
@@ -322,8 +315,27 @@ async function officialGET(request: Request) {
     const coverageComplete = coverage.complete
     const timestampSources = { last_public_human_answer: rows.reduce((n,row) => n+row.attendances,0) }
     const dateBasisNeedsValidation = !coverageComplete
+    // Both audiences receive the same canonical team result for the exact snapshot.
+    // No local ranking fallback when the official cohort is incomplete or stale.
+    const canonicalPeriod = filters.start >= '2026-11-01' && metricSource === 'clickdesk_official_period_metrics'
+    type RankingRow = {scope_id:string;analyst_id:string;team_id:string;attendances:number;positive_reviews:number;negative_reviews:number;excluded_neutrals:number;csat:number|null;review_percentage:number|null}
+    const visibleAnalysts=groupAnalysts(performanceRows,clickDeskPublicationDay())
+    let canonicalRanking:RankingRow[]=[]
     let selfPodiumContext = null
-    if (!access.isManagement && coverageComplete && isOfficialClickDeskSource(metricSource)) {
+    if (canonicalPeriod && coverageComplete) {
+      const context=await access.admin.rpc('get_clickdesk_official_ranking_v2',{p_start:filters.start,p_end:filters.end})
+      if (!context.error && Array.isArray(context.data)) {
+        const candidates=context.data as RankingRow[]
+        const allowed=access.isManagement?candidates.filter(r=>!filters.teamId||r.scope_id===filters.teamId):candidates.filter(r=>r.analyst_id===access.chatAnalystId&&r.scope_id===r.team_id)
+        const valid=allowed.filter(r=>{
+          const m=visibleAnalysts.find(a=>a.analyst_id===r.analyst_id)
+          return !!m&&m.attendances===r.attendances&&m.positive_reviews===r.positive_reviews&&m.negative_reviews===r.negative_reviews&&(m.excluded_neutrals??0)===r.excluded_neutrals&&m.csat===r.csat&&m.review_percentage===r.review_percentage
+        })
+        // A management response must contain an entire scope, never a partial rank.
+        canonicalRanking=access.isManagement?valid.filter(r=>valid.filter(x=>x.scope_id===r.scope_id).length===allowed.filter(x=>x.scope_id===r.scope_id).length):valid
+        if (!access.isManagement) selfPodiumContext=canonicalRanking[0]??null
+      } else if (context.error) console.warn('clickdesk_canonical_ranking_unavailable',{code:context.error.code})
+    } else if (!canonicalPeriod && !access.isManagement && coverageComplete && isOfficialClickDeskSource(metricSource)) {
       const context = await access.admin.rpc('get_clickdesk_self_official_podium_context', {p_start:filters.start,p_end:filters.end})
       if (!context.error) selfPodiumContext = context.data
       else console.warn('clickdesk_self_podium_unavailable', {code:context.error.code})
@@ -367,6 +379,7 @@ async function officialGET(request: Request) {
       }),
       publication: { mode: 'intraday', available_through: clickDeskPublicationDay(), daily_available: dailyAvailable, current_day_in_progress:filters.end===filters.today },
       self_podium_context: selfPodiumContext,
+      official_ranking: access.isManagement && canonicalPeriod ? canonicalRanking : undefined,
       data_quality: {
         grouped_rows: includedRows.length,
         excluded_inactive_analyst_attendances: excludedInactive,

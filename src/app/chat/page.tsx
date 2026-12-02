@@ -480,9 +480,13 @@ type ClickDeskPersistedMetrics = {
       daily: Array<ClickDeskPersistedAggregate & { date: string }>
     }
   >
+  official_ranking?: CanonicalChatRankingRow[]
   self_podium_context?: {
     team_average_attendances: number
     team_analysts_with_data: number
+    team_total_attendances?: number
+    team_zero_count?: number
+    excluded?: boolean
     position: number | null
     total_ranked: number
     eligible: boolean
@@ -524,6 +528,19 @@ type ClickDeskPersistedMetrics = {
     note: string
   }
   erro?: string
+}
+
+type CanonicalChatRankingRow = NonNullable<ClickDeskPersistedMetrics['self_podium_context']> & {
+  scope_id: string
+  analyst_id: string
+  team_id: string
+  attendances: number
+  positive_reviews: number
+  negative_reviews: number
+  excluded_neutrals: number
+  csat: number | null
+  review_percentage: number | null
+  excluded: boolean
 }
 
 type ClickDeskDailyTicket = {
@@ -1519,10 +1536,11 @@ function QualitativeValidationActions({
 
 function ChatMetricHelp({text}:{text:string}){return <details className="relative ml-1 inline-block align-middle"><summary className="cursor-pointer list-none text-xs text-cyan-300" aria-label="Entender indicador">ⓘ</summary><p className="absolute left-0 top-5 z-20 w-64 rounded-lg border border-white/10 bg-slate-950 p-3 text-xs font-normal leading-5 text-slate-300 shadow-xl">{text}</p></details>}
 
-function ChatSharedPerformanceSummary({ metric, csatGoal, dailyAvailable = true }: {
+function ChatSharedPerformanceSummary({ metric, csatGoal, dailyAvailable = true, resolvedBasis = false }: {
   metric: ClickDeskPersistedAggregate & { today?: ClickDeskPersistedAggregate } | null
   csatGoal: number
   dailyAvailable?: boolean
+  resolvedBasis?: boolean
 }) {
   const accumulated = metric
   const today = metric?.today ?? null
@@ -1546,12 +1564,12 @@ function ChatSharedPerformanceSummary({ metric, csatGoal, dailyAvailable = true 
               {metric.csat_original!==undefined&&<details className="mt-2 text-xs text-slate-400"><summary className="cursor-pointer">CSAT original e ajustes</summary><p className="mt-2">Original: {metric.csat_original===null?'—':formatChatPercent(metric.csat_original)} · {metric.excluded_neutrals??0} neutro(s) externo(s) retirado(s) apenas do CSAT ajustado. As {metric.reviews} avaliações permanecem na participação; {metric.neutral_pending??0} neutro(s) aguardam revisão.</p></details>}
               <div className="mt-3 grid gap-4 lg:grid-cols-3">
                 <div className="rounded-xl border border-white/10 bg-slate-950/40 p-5">
-                  <p className="text-sm text-slate-400">Atendimentos <ChatMetricHelp text="Total de Recebidos no cabeçalho do relatório ClickDesk, filtrado por este analista, pelas filas ERP/Fiscal e pelo intervalo selecionado." /></p>
+                  <p className="text-sm text-slate-400">{resolvedBasis ? 'Tickets resolvidos' : 'Atendimentos'} <ChatMetricHelp text={resolvedBasis ? "Total de Resolvidos no relatório ClickDesk, filtrado por este analista, pelas filas ERP/Fiscal e pelo intervalo selecionado." : "Volume de atendimentos conforme a metodologia do intervalo selecionado."} /></p>
                   <strong className="mt-2 block text-3xl tabular-nums text-slate-100">
                     {formatChatCount(accumulated?.attendances ?? 0)}
                   </strong>
                   <div className="mt-4 flex items-center justify-between gap-4 border-t border-white/10 pt-3 text-sm">
-                    <span className="text-slate-500">Atendimentos hoje</span>
+                    <span className="text-slate-500">{resolvedBasis ? 'Resolvidos hoje' : 'Atendimentos hoje'}</span>
                     <strong className="tabular-nums text-slate-200">
                       {dailyAvailable && today ? formatChatCount(today.attendances) : '—'}
                     </strong>
@@ -2057,8 +2075,6 @@ function ChatAnalystPortal({
     negativeReviews: accumulated?.negative_reviews ?? 0,
     attendances: accumulated?.attendances ?? 0,
   })
-  const meetsCsat = diagnostic.csatMet === true
-  const meetsReviews = diagnostic.reviewMet === true
   const status = diagnostic.statusLabel
   const podiumContext = metrics?.self_podium_context ?? null
   const podiumCriteria = podiumContext?.criteria ?? null
@@ -2132,58 +2148,13 @@ function ChatAnalystPortal({
               </div>
             </div>
 
-            {!loading && metrics && !metrics.erro && !podiumContext && <p className="text-sm text-slate-400" role="status">Comparação do time aguardando a conferência deste período.</p>}
-            {podiumContext && podiumCriteria && (
-              <div
-                className={`rounded-xl border px-4 py-3 sm:min-w-60 ${
-                  podiumContext.eligible
-                    ? 'border-emerald-400/20 bg-emerald-400/5'
-                    : 'border-amber-300/20 bg-amber-300/5'
-                }`}
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <p
-                      className={`text-xs font-semibold uppercase tracking-[0.12em] ${
-                        podiumContext.eligible ? 'text-emerald-300' : 'text-amber-200'
-                      }`}
-                    >
-                      {isOnPodium ? 'Pódio do período' : 'Posição no ranking'}
-                    </p>
-                    <strong className="mt-2 block text-2xl text-slate-100">
-                      {podiumContext.position
-                        ? `${podiumContext.position}º de ${podiumContext.total_ranked}`
-                        : '—'}
-                    </strong>
-                    <span
-                      className={`mt-1 block text-xs font-semibold ${
-                        podiumContext.eligible ? 'text-emerald-300' : 'text-amber-200'
-                      }`}
-                    >
-                      {podiumContext.eligible ? 'Elegível ao pódio' : 'Não elegível ao pódio'}
-                    </span>
-                    <span className="mt-1 block text-xs text-slate-400">
-                      {podiumCriteria.completed} de 3 critérios cumpridos
-                    </span>
-                  </div>
-                  <div className="text-right">
-                    <span className="block text-xs text-slate-500">Média do time</span>
-                    <strong className="text-sm text-slate-200">
-                      {formatPercentNumber(podiumContext.team_average_attendances)}
-                    </strong>
-                  </div>
-                </div>
-              </div>
-            )}
           </div>
-
-          <div className="analyst-status-card rounded-lg border border-cyan-400/20 bg-cyan-400/5 px-4 py-3 text-sm">
-            <p className="text-slate-400">Situação atual</p>
-            <strong className="mt-1 block text-cyan-100">{loading ? 'Consultando indicadores' : status}</strong>
-            {!loading && !metrics?.erro && <span className="mt-1 block text-xs text-slate-400">
-              {Number(meetsCsat) + Number(meetsReviews)} de 2 metas atingidas
-            </span>}
-          </div>
+          {!loading && metrics && !metrics.erro && (
+            <div className="analyst-status-card rounded-lg border border-cyan-400/20 bg-cyan-400/5 px-4 py-3 text-sm">
+              <p className="text-slate-400">Situação atual</p>
+              <strong className="mt-1 block text-cyan-100">{status}</strong>
+            </div>
+          )}
         </div>
 
         {loading && (
@@ -2204,7 +2175,7 @@ function ChatAnalystPortal({
               {' '}{metrics?.reconciliation?.coverage === 'complete'
                 ? 'A captura e a conciliação deste corte foram conferidas. Este atestado não substitui um fechamento mensal aprovado.'
                 : 'A conciliação histórica está pendente. Sincronização concluída não garante cobertura completa; esta leitura não substitui o fechamento oficial.'}
-              {isOfficialClickDeskSource(metrics?.source) && <span className="mt-2 block">{OFFICIAL_RESOLUTION_POLICY}</span>}
+              {isOfficialClickDeskSource(metrics?.source) && <span className="mt-2 block">{monthStart >= '2026-11-01' ? 'Volume: campo Resolvidos do relatório ClickDesk, nas filas ERP/Fiscal e no intervalo selecionado. Somente o quadro aprovado integra a performance. O CSAT ajustado exclui apenas neutros cuja exclusão foi validada.' : OFFICIAL_RESOLUTION_POLICY}</span>}
               {ownSelection.ambiguous && ' Há mais de uma fila para seu cadastro neste período. O resumo individual fica indisponível até a conferência, sem somar ou escolher uma fila por suposição.'}
               {metrics?.date_basis?.status === 'needs_validation' && ` ${metrics.date_basis.note}`}
             </p></details>
@@ -2214,21 +2185,23 @@ function ChatAnalystPortal({
               <ul className="mt-2 space-y-1">{metrics.reconciliation.pending.map(item => <li key={item.ticket_id}>Ticket {item.ticket_id}: {reconciliationReason(item.reason)}</li>)}</ul>
               <ul className="mt-2 space-y-1">{metrics.reconciliation.excluded?.map(item => <li key={item.ticket_id}>Ticket {item.ticket_id}: {reconciliationReason(item.reason)}</li>)}</ul>
             </details>}
-            <ChatSharedPerformanceSummary metric={accumulated} csatGoal={csatGoal} dailyAvailable={clickDeskDailyAvailable(metrics) && monthStart<=clickDeskPublicationDay() && monthEnd>=clickDeskPublicationDay()} />
-            {isOfficialClickDeskSource(metrics?.source) && monthStart>='2026-11-01' && <ChatNeutralReviews start={monthStart} end={monthEnd} analystId={analyst?.id} />}
+            <ChatSharedPerformanceSummary metric={accumulated} csatGoal={csatGoal} resolvedBasis={isOfficialClickDeskSource(metrics?.source) && monthStart>='2026-11-01'} dailyAvailable={clickDeskDailyAvailable(metrics) && monthStart<=clickDeskPublicationDay() && monthEnd>=clickDeskPublicationDay()} />
 
-            <ChatPerformanceDiagnosticPanel diagnostic={diagnostic} />
-
+            <div id="meu-ranking" className="scroll-mt-24">
+              {!podiumContext && <p className="mt-5 text-sm text-slate-400" role="status">Meu ranking: comparação do time aguardando a conferência deste período.</p>}
             {podiumContext && podiumCriteria && (
               <div className="mt-5 rounded-xl border border-cyan-400/15 bg-slate-950/35 p-4">
                 <div className="flex flex-col gap-2 md:flex-row md:items-end md:justify-between">
                   <div>
                     <p className="text-xs font-semibold uppercase tracking-[0.14em] text-cyan-300">
-                      Caminho para o pódio
+                      Meu ranking · {isOnPodium ? 'Pódio do período' : 'Posição no time'}
                     </p>
-                    <h4 className="mt-1 text-lg font-bold text-slate-100">
-                      {podiumCriteria.completed} de 3 critérios cumpridos
+                    <h4 className="mt-1 text-xl font-bold text-slate-100">
+                      {podiumContext.position ? `${podiumContext.position}º de ${podiumContext.total_ranked}` : '—'}
                     </h4>
+                    <p className={`mt-1 text-sm ${podiumContext.eligible ? 'text-emerald-300' : 'text-amber-200'}`}>
+                      {podiumContext.excluded ? 'Desconsiderado por exceção operacional' : isOnPodium ? 'No pódio automático' : podiumContext.eligible ? 'Elegível · fora dos três primeiros' : 'Não elegível ao pódio'} · {podiumCriteria.completed} de 3 critérios cumpridos
+                    </p>
                   </div>
                   <p className="text-xs text-slate-500">
                     Média do time: {formatPercentNumber(podiumContext.team_average_attendances)} atendimentos
@@ -2280,26 +2253,33 @@ function ChatAnalystPortal({
                       </strong>
                     </div>
                     <span className="text-xs text-slate-400">
-                      média {formatChatCount(podiumCriteria.volume_min)}
+                      média {formatPercentNumber(podiumCriteria.volume_min)}
                     </span>
                   </div>
                 </div>
 
-                <p className="mt-3 text-xs leading-5 text-slate-500">
-                  A posição no ranking aparece junto do seu perfil. O pódio só é reconhecido quando os três critérios são cumpridos.
-                </p>
+                <div className="mt-3 grid gap-2 text-xs text-slate-300 sm:grid-cols-3">
+                  <p>{csat===null?'CSAT sem avaliações consideradas':(csat>=podiumCriteria.csat_min?'CSAT acima/na referência: ':'CSAT abaixo da referência: ')+formatPercentNumber(Math.abs(csat-podiumCriteria.csat_min))+' p.p.'}</p>
+                  <p>{reviewPercentage===null?'Participação sem volume apurado':(reviewPercentage>=podiumCriteria.review_min?'Participação acima/na referência: ':'Participação abaixo da referência: ')+formatPercentNumber(Math.abs(reviewPercentage-podiumCriteria.review_min))+' p.p.'}</p>
+                  <p>Referência mínima inteira: {formatChatCount(Math.ceil(podiumCriteria.volume_min))} · {Math.max(0,Math.ceil(podiumCriteria.volume_min)-(accumulated?.attendances??0))>0?'Faltam '+formatChatCount(Math.max(0,Math.ceil(podiumCriteria.volume_min)-(accumulated?.attendances??0)))+' tickets':'Volume atingido'}</p>
+                </div>
+                <details className="mt-4 rounded-lg border border-white/10 p-3 text-sm">
+                  <summary className="cursor-pointer font-semibold text-cyan-100">Entenda o cálculo do ranking e do pódio</summary>
+                  <div className="mt-3 space-y-3 text-xs leading-6 text-slate-300">
+                    <p><strong>CSAT:</strong> {formatChatCount(accumulated?.positive_reviews??0)} positivas ÷ {formatChatCount(Math.max(0,(accumulated?.reviews??0)-(accumulated?.excluded_neutrals??0)))} avaliações consideradas × 100 = {csat===null?'indisponível':formatChatPercent(csat)}. {formatChatCount(accumulated?.excluded_neutrals??0)} neutro(s) com exclusão validada. Meta do pódio: 90%.</p>
+                    <p><strong>Participação:</strong> {formatChatCount(accumulated?.reviews??0)} avaliações recebidas ÷ {formatChatCount(accumulated?.attendances??0)} {monthStart>='2026-11-01'?'tickets resolvidos':'atendimentos'} × 100 = {reviewPercentage===null?'indisponível':formatChatPercent(reviewPercentage)}. Neutros permanecem na participação. Meta: 25%.</p>
+                    {podiumContext.team_total_attendances!==undefined?<p><strong>Média da equipe:</strong> {formatChatCount(podiumContext.team_total_attendances)} tickets ÷ {podiumContext.team_analysts_with_data} analistas considerados = {formatPercentNumber(podiumContext.team_average_attendances)}. Inclui {podiumContext.team_zero_count??0} analista(s) com zero confirmado; exceções operacionais registradas ficam fora da média. Sem captura completa não há classificação estimada.</p>:<p><strong>Média da equipe:</strong> {formatPercentNumber(podiumContext.team_average_attendances)} · {podiumContext.team_analysts_with_data} analista(s) considerados pela metodologia do período.</p>}
+                    <p><strong>Ordem automática:</strong> elegíveis primeiro; depois CSAT, participação nas avaliações e volume, em ordem decrescente. {monthStart>='2026-11-01'?'Empates restantes: chave oficial normalizada do responsável e identificador estável.':'Empates restantes: identificador estável.'} Os três primeiros elegíveis compõem o pódio automático; ajustes manuais da gestão no fechamento são distintos dessa classificação.</p>
+                    <p>O ranking é da sua equipe, no intervalo selecionado. A meta individual de CSAT pode ser diferente da referência do pódio. Os três critérios precisam ser cumpridos simultaneamente. Indicadores do mês em andamento podem mudar.</p>
+                  </div>
+                </details>
               </div>
             )}
-
+            </div>
           </>
         )}
       </section>
 
-      <div id="minhas-avaliacoes" className="scroll-mt-24">
-      <AnalystReviews key={`${analyst.id}:${monthStart}:${monthEnd}`} start={monthStart} end={monthEnd} analystId={analyst.id}
-        onAnalyze={(id) => void analyzeQualitativeTicket(id)} loadingTicketId={qualitativeLoadingTicketId}
-        renderAnalysis={(id) => qualitativeByTicket[id] && openQualitativeTicketId === id ? <QualitativeAnalysisCard result={qualitativeByTicket[id]} reanalyzing={qualitativeLoadingTicketId === id} audience="analyst" /> : null} />
-      </div>
       <section id="minha-rotina" className={loading || metrics?.erro ? 'hidden' : 'panel scroll-mt-24'}>
         <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
           <div>
@@ -2308,7 +2288,7 @@ function ChatAnalystPortal({
             </p>
             <h3 className="mt-2 text-2xl font-bold">Dias com atendimento</h3>
             <p className="section-subtitle">
-              Clique em um dia para consultar os tickets cuja autoria foi confirmada.
+              Selecione uma data para conferir o volume e consultar os tickets com autoria confirmada. Dias sem registro não comprovam ausência ou folga.
             </p>
           </div>
           <div className="flex flex-wrap gap-2 self-start">
@@ -2393,7 +2373,7 @@ function ChatAnalystPortal({
               </button>
             </div>
 
-            <p className="mt-3 text-xs text-slate-400">Esta lista reúne tickets persistidos para consulta. Ela pode diferir dos Recebidos do relatório individual; os indicadores acima continuam usando o relatório ClickDesk conciliado.</p>
+            <p className="mt-3 text-xs text-slate-400">Esta lista reúne tickets com autoria confirmada para consulta. Ela pode diferir do volume do relatório individual; os indicadores acima continuam usando o relatório ClickDesk conciliado.</p>
             {dailyTicketsLoading ? (
               <p className="mt-4 text-sm text-slate-400">Carregando seus tickets...</p>
             ) : dailyTickets?.erro ? (
@@ -2497,11 +2477,22 @@ function ChatAnalystPortal({
         )}
       </section>
 
-      <section id="minha-evolucao" className={loading ? 'hidden' : 'panel'}>
-        <p className="text-sm font-semibold uppercase tracking-[0.16em] text-cyan-300">
-          Minha evolução
-        </p>
-        <h3 className="mt-2 text-2xl font-bold">Histórico ClickDesk</h3>
+      <section id="minhas-avaliacoes" className="panel scroll-mt-24">
+        <h3 className="text-2xl font-bold">Meu desenvolvimento</h3>
+        <p className="section-subtitle">Entenda seus indicadores e consulte as avaliações e evidências disponíveis.</p>
+        {!loading && metrics && !metrics.erro && accumulated && <ChatPerformanceDiagnosticPanel diagnostic={diagnostic} />}
+        {!loading && !metrics?.erro && isOfficialClickDeskSource(metrics?.source) && monthStart>='2026-11-01' && (
+          <details className="mt-4 rounded-lg border border-white/10 p-3">
+            <summary className="cursor-pointer text-sm font-semibold">Avaliações neutras · auditoria e critérios</summary>
+            <ChatNeutralReviews start={monthStart} end={monthEnd} analystId={analyst?.id} />
+          </details>
+        )}
+        <AnalystReviews key={`${analyst.id}:${monthStart}:${monthEnd}`} start={monthStart} end={monthEnd} analystId={analyst.id}
+        onAnalyze={(id) => void analyzeQualitativeTicket(id)} loadingTicketId={qualitativeLoadingTicketId}
+        renderAnalysis={(id) => qualitativeByTicket[id] && openQualitativeTicketId === id ? <QualitativeAnalysisCard result={qualitativeByTicket[id]} reanalyzing={qualitativeLoadingTicketId === id} audience="analyst" /> : null} />
+      </section>
+      <details id="minha-evolucao" className={loading ? 'hidden' : 'panel scroll-mt-24'}>
+        <summary className="cursor-pointer text-lg font-bold text-slate-100">Histórico mensal · ClickDesk <span className="ml-2 text-xs font-normal text-slate-400">Consultar evolução</span></summary>
         <p className="section-subtitle">
           Histórico mensal: não acompanha os filtros de dia, semana ou intervalo acima. O mês atual mostra o acumulado até a última atualização; meses fechados mantêm o resultado aprovado.
         </p>
@@ -2604,7 +2595,7 @@ function ChatAnalystPortal({
         ) : (
           <EmptyState text="Seu histórico ClickDesk será formado a partir das competências disponíveis." />
         )}
-      </section>
+      </details>
 
       {legacySeries.length > 0 && (
         <details id="historico-anterior" className="panel chat-legacy-analyst-history">
@@ -3909,7 +3900,9 @@ function ChatModuleDashboard({
       return matchesTeam && matchesPeriod
     })
     .sort((a, b) => a.position - b.position)
-  const chatRanking = buildChatRanking(visibleMetrics, averageTickets, excludedChatAnalystIds)
+  const useCanonicalAuditRanking = liveChatAnalysis && chatAuditPeriod.start >= '2026-11-01'
+  const canonicalAuditRanking = useCanonicalAuditRanking ? canonicalRankingView(visibleMetrics,clickDeskPersistedMetrics?.official_ranking,selectedTeamId) : null
+  const chatRanking = useCanonicalAuditRanking ? canonicalAuditRanking?.items ?? [] : buildChatRanking(visibleMetrics, averageTickets, excludedChatAnalystIds)
   const calculatedChatRanking = chatRanking.filter((item) => !item.excluded)
   const manualPodiumEligibleIds = new Set(
     chatRanking.filter((item) => item.eligible).map((item) => item.metric.analyst_id),
@@ -4115,7 +4108,9 @@ function ChatModuleDashboard({
   const chatReportCalculationMetrics = chatReportMetrics.filter(
     (metric) => !chatReportExcludedIds.has(metric.analyst_id),
   )
-  const chatReportAverageTickets = chatReportCalculationMetrics.length
+  const useCanonicalReportRanking = chatReportPeriod.start >= '2026-11-01' && !clickDeskReportHasOfficialSnapshot
+  const canonicalReportRanking = useCanonicalReportRanking ? canonicalRankingView(chatReportMetrics,clickDeskPersistedMetrics?.official_ranking,selectedTeamId) : null
+  const chatReportAverageTickets = useCanonicalReportRanking ? canonicalReportRanking?.average ?? 0 : chatReportCalculationMetrics.length
     ? round(
         chatReportCalculationMetrics.reduce(
           (sum, metric) => sum + Number(metric.total_tickets),
@@ -4124,7 +4119,7 @@ function ChatModuleDashboard({
       )
     : 0
   const chatReportVolumeReference = Math.ceil(chatReportAverageTickets)
-  const chatReportRanking = buildChatRanking(
+  const chatReportRanking = useCanonicalReportRanking ? canonicalReportRanking?.items ?? [] : buildChatRanking(
     chatReportMetrics,
     chatReportAverageTickets,
     chatReportExcludedIds,
@@ -6006,10 +6001,12 @@ function ChatModuleDashboard({
     ? chat2CurrentTeamTotals.reviewPercentage
     : calculateChatAverage(chat2TeamMetrics, 'review_percentage')
   const chat2TeamTickets = chat2TeamMetrics.reduce((sum, metric) => sum + Number(metric.total_tickets), 0)
-  const chat2TeamAverageTickets = chat2TeamMetrics.length ? round(chat2TeamTickets / chat2TeamMetrics.length) : 0
-  const chat2Ranking = buildChatRanking(chat2TeamMetrics, chat2TeamAverageTickets, new Set<string>())
+  const useCanonicalTeamRanking = chat2SelectedPeriod.start >= '2026-11-01'
+  const canonicalTeamRanking = useCanonicalTeamRanking && chat2SelectedMetric ? canonicalRankingView(chat2TeamMetrics,clickDeskPersistedMetrics?.official_ranking,chat2SelectedMetric.team_id) : null
+  const chat2TeamAverageTickets = useCanonicalTeamRanking ? canonicalTeamRanking?.average ?? 0 : chat2TeamMetrics.length ? round(chat2TeamTickets / chat2TeamMetrics.length) : 0
+  const chat2Ranking = useCanonicalTeamRanking ? canonicalTeamRanking?.items ?? [] : buildChatRanking(chat2TeamMetrics, chat2TeamAverageTickets, new Set<string>())
   const chat2RankingPosition = chat2SelectedMetric
-    ? chat2Ranking.findIndex((item) => item.metric.analyst_id === chat2SelectedMetric.analyst_id) + 1
+    ? (useCanonicalTeamRanking ? (clickDeskPersistedMetrics?.official_ranking?.find(r=>r.scope_id===chat2SelectedMetric.team_id&&r.analyst_id===chat2SelectedMetric.analyst_id)?.position ?? 0) : chat2Ranking.findIndex((item) => item.metric.analyst_id === chat2SelectedMetric.analyst_id) + 1)
     : 0
   const chat2AnalystTrend = chat2SelectedMetric
     ? metrics
@@ -6744,7 +6741,11 @@ function ChatModuleDashboard({
               </div>
             </div>
             {sharedIndividualSelection.ambiguous && <p className="mt-3 text-sm text-amber-200">Mais de uma fila encontrada para o analista. Resumo indisponível até a conferência; nenhuma soma automática foi realizada.</p>}
-            <ChatSharedPerformanceSummary metric={sharedIndividualSelection.row} csatGoal={Number(sharedIndividualPerson?.csat_goal ?? 90)} dailyAvailable={clickDeskDailyAvailable(clickDeskPersistedMetrics) && chat2D1InRange} />
+            <ChatSharedPerformanceSummary metric={sharedIndividualSelection.row} csatGoal={Number(sharedIndividualPerson?.csat_goal ?? 90)} resolvedBasis={isOfficialClickDeskSource(clickDeskPersistedMetrics?.source)&&chat2SelectedPeriod.start>='2026-11-01'} dailyAvailable={clickDeskDailyAvailable(clickDeskPersistedMetrics) && chat2D1InRange} />
+            {chat2SelectedPeriod.start>='2026-11-01' && sharedIndividualSelection.row && (() => {
+              const row=clickDeskPersistedMetrics?.official_ranking?.find(r=>r.analyst_id===sharedIndividualSelection.row?.analyst_id&&r.scope_id===r.team_id)
+              return <div className="mt-4 rounded-xl border border-white/10 p-4"><h4 className="font-semibold">Ranking do time · mesma fonte do analista</h4>{row?<p className="mt-2 text-sm">{row.position===null?'Sem classificação':row.position+'º de '+row.total_ranked} · {row.eligible?'Elegível':'Não elegível'} · média {formatPercentNumber(row.team_average_attendances)} · {row.criteria.completed} de 3 critérios</p>:<p className="mt-2 text-sm text-slate-400">Ranking aguardando conciliação do período.</p>}</div>
+            })()}
             {isOfficialClickDeskSource(clickDeskPersistedMetrics?.source) && chat2SelectedPeriod.start>='2026-11-01' && <ChatNeutralReviews start={chat2SelectedPeriod.start} end={chat2SelectedPeriod.end} analystId={chat2SelectedPersistedAnalyst?.analyst_id} teamId={selectedTeamId==='all'?null:selectedTeamId} />}
           </section>
           {sharedIndividualPerson && sharedIndividualSelection.row && (
@@ -7098,7 +7099,7 @@ function ChatModuleDashboard({
                   <div className="rounded-lg bg-slate-900 px-4 py-3 text-sm">
                     <p className="text-slate-400">Posição no ranking do time</p>
                     <strong className="mt-1 block text-xl tabular-nums">
-                      {chat2RankingPosition > 0 ? chat2RankingPosition + 'º de ' + chat2Ranking.length : '—'}
+                      {chat2RankingPosition > 0 && (!useCanonicalTeamRanking || canonicalTeamRanking) ? chat2RankingPosition + 'º de ' + chat2Ranking.filter(item=>!item.excluded).length : '—'}
                     </strong>
                   </div>
                 </div>
@@ -7171,7 +7172,7 @@ function ChatModuleDashboard({
                       </div>
                       <div className="flex items-center justify-between gap-4">
                         <span className="text-slate-400">Média de atendimentos</span>
-                        <strong className="tabular-nums">{formatChatCount(chat2TeamAverageTickets)}</strong>
+                        <strong className="tabular-nums">{useCanonicalTeamRanking&&!canonicalTeamRanking?'—':formatChatCount(chat2TeamAverageTickets)}</strong>
                       </div>
                     </div>
                   </div>
@@ -7853,13 +7854,14 @@ function ChatModuleDashboard({
         )}
       </section>
 
+      {chatActiveTab==='analysis' && useCanonicalAuditRanking && !canonicalAuditRanking && <p role="status" className="text-sm text-amber-200">Ranking oficial aguardando a conciliação do período. Nenhuma classificação estimada.</p>}
       <CriteriaLegend
-        hidden={chatActiveTab !== 'analysis'}
+        hidden={chatActiveTab !== 'analysis' || (useCanonicalAuditRanking && !canonicalAuditRanking)}
         title="Critérios do pódio do chat"
         items={[
           'CSAT mínimo de 90%',
           'Avaliações a partir de 25%',
-          `Volume igual ou acima da média da equipe (${formatChatCount(averageTickets)} atendimentos)`,
+          `Volume igual ou acima da média da equipe (${formatChatCount(canonicalAuditRanking?.average??averageTickets)} atendimentos)`,
         ]}
       />
 
@@ -9043,6 +9045,7 @@ function ChatModuleDashboard({
           <div>
             <p className="workspace-eyebrow">Reconhecimento</p>
             <h2 className="section-title">{chatReportInProgress ? 'Prévia do pódio do chat' : 'Pódio final do chat'}</h2>
+            {useCanonicalReportRanking&&!canonicalReportRanking&&<p className="text-sm text-amber-200" role="status">Ranking oficial aguardando conciliação do período. Não há classificação estimada.</p>}
             <p className="section-subtitle">
               O ranking automático define os elegíveis. O ajuste manual pode reorganizar a ordem entre eles, mas não coloca no pódio quem deixou de cumprir os critérios.
             </p>
@@ -11774,6 +11777,25 @@ function buildChatMetricRowsFromSheets({
       }
     })
     .filter((record): record is ChatMetricImportRecord => Boolean(record))
+}
+
+// Presentation only: never recalculate a current official ranking in the browser.
+function canonicalRankingView(metrics: ChatMonthlyMetric[], rows: CanonicalChatRankingRow[] | undefined, scope: string) {
+  const scoped = (rows ?? []).filter(row => row.scope_id === scope)
+  if (!scoped.length || scoped.length !== metrics.length || new Set(scoped.map(row=>row.analyst_id)).size !== scoped.length) return null
+  const items = scoped.flatMap(row => {
+    const metric = metrics.find(item=>item.analyst_id===row.analyst_id)
+    if (!metric || Number(metric.total_tickets)!==row.attendances || Number(metric.positive_reviews)!==row.positive_reviews ||
+      Number(metric.negative_reviews)!==row.negative_reviews || Number(metric.csat)!==Number(row.csat??0) ||
+      Number(metric.review_percentage)!==Number(row.review_percentage??0)) return []
+    const reasons: string[]=[]
+    if(!row.criteria.csat_met) reasons.push('CSAT abaixo de 90%')
+    if(!row.criteria.review_met) reasons.push('avaliações abaixo de 25%')
+    if(!row.criteria.volume_met) reasons.push('volume abaixo da referência mínima ('+Math.ceil(row.criteria.volume_min)+' atend.)')
+    if(row.excluded) reasons.push('desconsiderado do período por exceção operacional')
+    return [{metric,eligible:row.eligible,excluded:row.excluded,reasons}]
+  })
+  return items.length===scoped.length?{items,average:scoped[0].team_average_attendances}:null
 }
 
 function buildChatRanking(
