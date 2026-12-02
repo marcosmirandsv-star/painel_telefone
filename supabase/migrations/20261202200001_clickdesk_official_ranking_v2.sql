@@ -42,10 +42,11 @@ with access_profile as (
  and not exists(select 1 from scoped s where not exists(select 1 from valid_teams v where v.team_id=s.team_id))
 ), averages as (
  select scope_id,coalesce(round(avg(attendances) filter(where not excluded),2),0) avg_volume,
- count(*) filter(where not excluded)::int total_ranked,max(captured_at) captured_at
+ count(*) filter(where not excluded)::int total_ranked,coalesce(sum(attendances) filter(where not excluded),0) total_volume,
+ count(*) filter(where not excluded and attendances=0)::int zero_count,max(captured_at) captured_at
  from scoped_metrics group by scope_id
 ), flags as (
- select m.*,a.avg_volume,a.total_ranked,a.captured_at scope_capture,
+ select m.*,a.avg_volume,a.total_ranked,a.total_volume,a.zero_count,a.captured_at scope_capture,
  coalesce(m.csat>=90,false) csat_met,coalesce(m.review_percentage>=25,false) review_met,
  m.attendances>=a.avg_volume volume_met
  from scoped_metrics m join averages a using(scope_id)
@@ -59,6 +60,7 @@ select coalesce(jsonb_agg(jsonb_build_object(
  'attendances',r.attendances,'positive_reviews',r.positive_reviews,'negative_reviews',r.negative_reviews,'excluded_neutrals',r.excluded_neutrals,
  'csat',r.csat,'review_percentage',r.review_percentage,'captured_at',r.captured_at,
  'team_average_attendances',r.avg_volume,'team_analysts_with_data',r.total_ranked,'total_ranked',r.total_ranked,
+ 'team_total_attendances',r.total_volume,'team_zero_count',r.zero_count,
  'position',case when not r.excluded then r.rank else null end,'eligible',r.eligible,'excluded',r.excluded,
  'criteria',jsonb_build_object('csat_min',90,'review_min',25,'volume_min',r.avg_volume,
  'csat_met',r.csat_met,'review_met',r.review_met,'volume_met',r.volume_met,
