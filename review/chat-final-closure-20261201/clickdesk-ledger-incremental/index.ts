@@ -43,7 +43,7 @@ export function normalizeRating(ticket: RecordValue): 'positive'|'negative'|null
   for (const value of [ticket.satisfaction,ticket.rating,ticket.csat]) {
     const v=object(value)
     const raw=value && typeof value==='object' && !Array.isArray(value) ? [v.rating,v.label,v.sentiment] : [value]
-    const known=[...new Set(raw.map(x=>labels[normalize(text(x))]).filter(Boolean))]
+    const known=[...new Set(raw.map(x=>normalize(text(x))).filter(k=>Object.prototype.hasOwnProperty.call(labels,k)).map(k=>labels[k]))]
     if (known.length>1) return null
     if (known.length===1) return known[0]
   }
