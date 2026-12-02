@@ -1,6 +1,6 @@
 import {adminClient} from '@/lib/integration-server'
 import {isCxCron} from '@/lib/cx360-diagnostics-server'
-import {runActivation,type Work,type Store,record} from '@/lib/vision360-activation/runner'
+import {runActivation,readEvidence,type Work,type Store,type ExactContext,record} from '@/lib/vision360-activation/runner'
 
 export const runtime='nodejs'
 export const maxDuration=300
@@ -147,6 +147,10 @@ const SCOPE={
   "label": "positive"
  }
 } as const
+const EXACT_PILOT:Record<string,{cutoff:string;closedAt:string}>={
+ '1088556':{cutoff:'2026-11-06T14:30:57.000Z',closedAt:'2026-11-06T14:30:39.000Z'},
+ '1096509':{cutoff:'2026-11-16T15:59:59.000Z',closedAt:'2026-11-16T15:59:56.000Z'}
+}
 type Allowed=keyof typeof SCOPE
 const json=(body:unknown,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}})
 export async function POST(request:Request){
@@ -156,6 +160,7 @@ export async function POST(request:Request){
  try{input=record(await request.json())}catch{return json({error:'invalid_request'},400)}
  if(Object.keys(input).length!==1||typeof input.ticket_id!=='string'||!Object.hasOwn(SCOPE,input.ticket_id))return json({error:'scope_invalid'},400)
  const id=input.ticket_id as Allowed,admin=adminClient()
+ let verifiedExact:ExactContext|undefined, verifiedLedgerVersion:string|undefined
  const context=async(work:Work)=>{
   const spec=SCOPE[id]
   const [ledger,rating,person,pending,existing]=await Promise.all([
@@ -167,14 +172,39 @@ export async function POST(request:Request){
   ])
   const l=record(ledger.data),r=record(rating.data),p=record(person.data)
   const matches=!ledger.error&&!rating.error&&!person.error&&!pending.error&&!pending.data&&!existing.error&&!existing.data&&p.active===true&&p.name===spec.name&&p.team_id===work.team_id&&l.analyst_id===work.analyst_id&&l.team_id===work.team_id&&l.occurred_date===work.occurred_date&&l.satisfaction_label===spec.label&&work.satisfaction_label===spec.label&&l.last_public_message_id===spec.lastMessage&&l.rating_timestamp_warning===false&&r.analyst_id===work.analyst_id&&r.source_hash===spec.hash&&Date.parse(String(r.rated_at))===Date.parse(spec.ratedAt)
-  return {analystName:spec.name,ratedAt:spec.ratedAt,area:typeof l.area==='string'?l.area:null,ledgerMatches:matches}
+  const exactMatches=!verifiedExact||(String(l.last_public_message_id)===verifiedExact.lastMessageId&&Date.parse(String(l.last_public_at))===Date.parse(verifiedExact.lastMessageAt)&&l.evidence_version===verifiedLedgerVersion&&r.source_hash===verifiedExact.ratingHash&&r.original_label===verifiedExact.originalLabel&&r.sentiment===verifiedExact.sentiment)
+  return {analystName:spec.name,ratedAt:spec.ratedAt,area:typeof l.area==='string'?l.area:null,ledgerMatches:matches&&exactMatches,...(verifiedExact?{exact:verifiedExact}:{})}
  }
  const store:Store={
   async claim(ticketId){
    if(ticketId!==id)return null
    const candidate=await admin.from('clickdesk_360_work_queue').select('*').eq('ticket_id',id).single()
    if(candidate.error||!candidate.data||!(await context(candidate.data as Work)).ledgerMatches)return null
-   const claimed=await admin.rpc('claim_vision360_batch20_work',{p_ticket:id,p_rating_hash:SCOPE[id].hash})
+   const target=EXACT_PILOT[id]
+   if(target){
+    const w=record(candidate.data)
+    if(w.status!=='pending'||w.attempts!==0||w.lease_token!==null)return null
+    const [ledger,rating]=await Promise.all([admin.from('clickdesk_final_ticket_ledger').select('last_public_message_id,last_public_at,evidence_version').eq('ticket_id',id).single(),admin.from('clickdesk_event_ratings').select('source_hash,original_label,sentiment').eq('ticket_id',id).single()])
+    const l=record(ledger.data),r=record(rating.data)
+    if(ledger.error||rating.error||r.source_hash!==SCOPE[id].hash||typeof l.evidence_version!=='string'||typeof l.last_public_at!=='string'||typeof r.original_label!=='string'||typeof r.sentiment!=='string')return null
+    const api=process.env.CLICKDESK_API_KEY,account=process.env.CLICKDESK_ACCOUNT_ID
+    if(!api||!account)return null
+    const get=async(path:string)=>{
+     const response=await fetch('https://api.desk.click.app/api/v1'+path,{cache:'no-store',headers:{Authorization:'Bearer '+api,'X-Account-Id':account,Accept:'application/json'},signal:AbortSignal.timeout(20000)})
+     if(!response.ok)throw Error('source_unavailable')
+     return response.json()
+    }
+    const raw=record(await get('/tickets/'+id)),detail=record(raw.ticket??raw.data??raw)
+    if(typeof detail.updated_at!=='string')return null
+    verifiedExact={...target,sourceVersion:detail.updated_at,lastMessageId:String(l.last_public_message_id),lastMessageAt:new Date(String(l.last_public_at)).toISOString(),ratingHash:SCOPE[id].hash,originalLabel:r.original_label,sentiment:r.sentiment}
+    verifiedLedgerVersion=l.evidence_version
+    const preflight=await readEvidence(id,await context(candidate.data as Work),get,true)
+    if(preflight.gaps.length||!preflight.prepared.ready||preflight.prepared.cutoff!==target.cutoff)return null
+   }
+   if(target&&(!verifiedExact||!verifiedLedgerVersion))return null
+   const claimed=target&&verifiedExact&&verifiedLedgerVersion
+    ?await admin.rpc('claim_vision360_exact_pilot_20261202',{p_ticket:id,p_rating_hash:SCOPE[id].hash,p_exact_rated_at:verifiedExact.cutoff,p_closed_at:verifiedExact.closedAt,p_last_message_id:verifiedExact.lastMessageId,p_last_public_at:verifiedExact.lastMessageAt,p_ledger_version:verifiedLedgerVersion})
+    :await admin.rpc('claim_vision360_batch20_work',{p_ticket:id,p_rating_hash:SCOPE[id].hash})
    if(claimed.error)throw Error('claim_unavailable')
    if(!Array.isArray(claimed.data)||claimed.data.length!==1)return null
    return claimed.data[0] as Work
