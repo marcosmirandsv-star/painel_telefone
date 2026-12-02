@@ -484,6 +484,9 @@ type ClickDeskPersistedMetrics = {
   self_podium_context?: {
     team_average_attendances: number
     team_analysts_with_data: number
+    team_total_attendances?: number
+    team_zero_count?: number
+    excluded?: boolean
     position: number | null
     total_ranked: number
     eligible: boolean
@@ -2197,7 +2200,7 @@ function ChatAnalystPortal({
                       {podiumContext.position ? `${podiumContext.position}º de ${podiumContext.total_ranked}` : '—'}
                     </h4>
                     <p className={`mt-1 text-sm ${podiumContext.eligible ? 'text-emerald-300' : 'text-amber-200'}`}>
-                      {podiumContext.eligible ? 'Elegível ao pódio' : 'Não elegível ao pódio'} · {podiumCriteria.completed} de 3 critérios cumpridos
+                      {podiumContext.excluded ? 'Desconsiderado por exceção operacional' : isOnPodium ? 'No pódio automático' : podiumContext.eligible ? 'Elegível · fora dos três primeiros' : 'Não elegível ao pódio'} · {podiumCriteria.completed} de 3 critérios cumpridos
                     </p>
                   </div>
                   <p className="text-xs text-slate-500">
@@ -2250,14 +2253,26 @@ function ChatAnalystPortal({
                       </strong>
                     </div>
                     <span className="text-xs text-slate-400">
-                      média {formatChatCount(podiumCriteria.volume_min)}
+                      média {formatPercentNumber(podiumCriteria.volume_min)}
                     </span>
                   </div>
                 </div>
 
-                <p className="mt-3 text-xs leading-5 text-slate-500">
-                  Os três critérios do pódio são avaliados em conjunto. A meta individual de CSAT pode ser diferente do critério do pódio.
-                </p>
+                <div className="mt-3 grid gap-2 text-xs text-slate-300 sm:grid-cols-3">
+                  <p>{csat===null?'CSAT sem avaliações consideradas':(csat>=podiumCriteria.csat_min?'CSAT acima/na referência: ':'CSAT abaixo da referência: ')+formatPercentNumber(Math.abs(csat-podiumCriteria.csat_min))+' p.p.'}</p>
+                  <p>{reviewPercentage===null?'Participação sem volume apurado':(reviewPercentage>=podiumCriteria.review_min?'Participação acima/na referência: ':'Participação abaixo da referência: ')+formatPercentNumber(Math.abs(reviewPercentage-podiumCriteria.review_min))+' p.p.'}</p>
+                  <p>Referência mínima inteira: {formatChatCount(Math.ceil(podiumCriteria.volume_min))} · {Math.max(0,Math.ceil(podiumCriteria.volume_min)-(accumulated?.attendances??0))>0?'Faltam '+formatChatCount(Math.max(0,Math.ceil(podiumCriteria.volume_min)-(accumulated?.attendances??0)))+' tickets':'Volume atingido'}</p>
+                </div>
+                <details className="mt-4 rounded-lg border border-white/10 p-3 text-sm">
+                  <summary className="cursor-pointer font-semibold text-cyan-100">Entenda o cálculo do ranking e do pódio</summary>
+                  <div className="mt-3 space-y-3 text-xs leading-6 text-slate-300">
+                    <p><strong>CSAT:</strong> {formatChatCount(accumulated?.positive_reviews??0)} positivas ÷ {formatChatCount(Math.max(0,(accumulated?.reviews??0)-(accumulated?.excluded_neutrals??0)))} avaliações consideradas × 100 = {csat===null?'indisponível':formatChatPercent(csat)}. {formatChatCount(accumulated?.excluded_neutrals??0)} neutro(s) com exclusão validada. Meta do pódio: 90%.</p>
+                    <p><strong>Participação:</strong> {formatChatCount(accumulated?.reviews??0)} avaliações recebidas ÷ {formatChatCount(accumulated?.attendances??0)} {monthStart>='2026-11-01'?'tickets resolvidos':'atendimentos'} × 100 = {reviewPercentage===null?'indisponível':formatChatPercent(reviewPercentage)}. Neutros permanecem na participação. Meta: 25%.</p>
+                    {podiumContext.team_total_attendances!==undefined?<p><strong>Média da equipe:</strong> {formatChatCount(podiumContext.team_total_attendances)} tickets ÷ {podiumContext.team_analysts_with_data} analistas considerados = {formatPercentNumber(podiumContext.team_average_attendances)}. Inclui {podiumContext.team_zero_count??0} analista(s) com zero confirmado; exceções operacionais registradas ficam fora da média. Sem captura completa não há classificação estimada.</p>:<p><strong>Média da equipe:</strong> {formatPercentNumber(podiumContext.team_average_attendances)} · {podiumContext.team_analysts_with_data} analista(s) considerados pela metodologia do período.</p>}
+                    <p><strong>Ordem automática:</strong> elegíveis primeiro; depois CSAT, participação nas avaliações e volume, em ordem decrescente. {monthStart>='2026-11-01'?'Empates restantes: chave oficial normalizada do responsável e identificador estável.':'Empates restantes: identificador estável.'} Os três primeiros elegíveis compõem o pódio automático; ajustes manuais da gestão no fechamento são distintos dessa classificação.</p>
+                    <p>O ranking é da sua equipe, no intervalo selecionado. A meta individual de CSAT pode ser diferente da referência do pódio. Os três critérios precisam ser cumpridos simultaneamente. Indicadores do mês em andamento podem mudar.</p>
+                  </div>
+                </details>
               </div>
             )}
             </div>
