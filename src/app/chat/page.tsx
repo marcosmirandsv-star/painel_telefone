@@ -2139,11 +2139,6 @@ function ChatAnalystPortal({
             </div>
           )}
         </div>
-        <nav aria-label="Atalhos do painel individual" className="mt-4 flex flex-wrap gap-2 text-sm">
-          {[['meu-resultado','Meu desempenho'],['meu-ranking','Meu ranking'],['minha-rotina','Minha rotina'],['minhas-avaliacoes','Meu desenvolvimento'],['minha-evolucao','Histórico mensal']].map(([id,label])=>(
-            <a key={id} href={'#'+id} className="rounded-md border border-white/10 px-3 py-2 text-slate-200 hover:border-cyan-400/50 focus-visible:outline focus-visible:outline-cyan-300">{label}</a>
-          ))}
-        </nav>
 
         {loading && (
           <p className="mt-5 rounded-lg bg-slate-900 p-4 text-sm text-slate-300">
