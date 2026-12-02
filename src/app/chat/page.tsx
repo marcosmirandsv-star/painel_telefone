@@ -2057,8 +2057,6 @@ function ChatAnalystPortal({
     negativeReviews: accumulated?.negative_reviews ?? 0,
     attendances: accumulated?.attendances ?? 0,
   })
-  const meetsCsat = diagnostic.csatMet === true
-  const meetsReviews = diagnostic.reviewMet === true
   const status = diagnostic.statusLabel
   const podiumContext = metrics?.self_podium_context ?? null
   const podiumCriteria = podiumContext?.criteria ?? null
@@ -2132,59 +2130,19 @@ function ChatAnalystPortal({
               </div>
             </div>
 
-            {!loading && metrics && !metrics.erro && !podiumContext && <p className="text-sm text-slate-400" role="status">Comparação do time aguardando a conferência deste período.</p>}
-            {podiumContext && podiumCriteria && (
-              <div
-                className={`rounded-xl border px-4 py-3 sm:min-w-60 ${
-                  podiumContext.eligible
-                    ? 'border-emerald-400/20 bg-emerald-400/5'
-                    : 'border-amber-300/20 bg-amber-300/5'
-                }`}
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <p
-                      className={`text-xs font-semibold uppercase tracking-[0.12em] ${
-                        podiumContext.eligible ? 'text-emerald-300' : 'text-amber-200'
-                      }`}
-                    >
-                      {isOnPodium ? 'Pódio do período' : 'Posição no ranking'}
-                    </p>
-                    <strong className="mt-2 block text-2xl text-slate-100">
-                      {podiumContext.position
-                        ? `${podiumContext.position}º de ${podiumContext.total_ranked}`
-                        : '—'}
-                    </strong>
-                    <span
-                      className={`mt-1 block text-xs font-semibold ${
-                        podiumContext.eligible ? 'text-emerald-300' : 'text-amber-200'
-                      }`}
-                    >
-                      {podiumContext.eligible ? 'Elegível ao pódio' : 'Não elegível ao pódio'}
-                    </span>
-                    <span className="mt-1 block text-xs text-slate-400">
-                      {podiumCriteria.completed} de 3 critérios cumpridos
-                    </span>
-                  </div>
-                  <div className="text-right">
-                    <span className="block text-xs text-slate-500">Média do time</span>
-                    <strong className="text-sm text-slate-200">
-                      {formatPercentNumber(podiumContext.team_average_attendances)}
-                    </strong>
-                  </div>
-                </div>
-              </div>
-            )}
           </div>
-
-          <div className="analyst-status-card rounded-lg border border-cyan-400/20 bg-cyan-400/5 px-4 py-3 text-sm">
-            <p className="text-slate-400">Situação atual</p>
-            <strong className="mt-1 block text-cyan-100">{loading ? 'Consultando indicadores' : status}</strong>
-            {!loading && !metrics?.erro && <span className="mt-1 block text-xs text-slate-400">
-              {Number(meetsCsat) + Number(meetsReviews)} de 2 metas atingidas
-            </span>}
-          </div>
+          {!loading && metrics && !metrics.erro && (
+            <div className="analyst-status-card rounded-lg border border-cyan-400/20 bg-cyan-400/5 px-4 py-3 text-sm">
+              <p className="text-slate-400">Situação atual</p>
+              <strong className="mt-1 block text-cyan-100">{status}</strong>
+            </div>
+          )}
         </div>
+        <nav aria-label="Atalhos do painel individual" className="mt-4 flex flex-wrap gap-2 text-sm">
+          {[['meu-resultado','Meu desempenho'],['meu-ranking','Meu ranking'],['minha-rotina','Minha rotina'],['minhas-avaliacoes','Meu desenvolvimento'],['minha-evolucao','Histórico mensal']].map(([id,label])=>(
+            <a key={id} href={'#'+id} className="rounded-md border border-white/10 px-3 py-2 text-slate-200 hover:border-cyan-400/50 focus-visible:outline focus-visible:outline-cyan-300">{label}</a>
+          ))}
+        </nav>
 
         {loading && (
           <p className="mt-5 rounded-lg bg-slate-900 p-4 text-sm text-slate-300">
@@ -2204,7 +2162,7 @@ function ChatAnalystPortal({
               {' '}{metrics?.reconciliation?.coverage === 'complete'
                 ? 'A captura e a conciliação deste corte foram conferidas. Este atestado não substitui um fechamento mensal aprovado.'
                 : 'A conciliação histórica está pendente. Sincronização concluída não garante cobertura completa; esta leitura não substitui o fechamento oficial.'}
-              {isOfficialClickDeskSource(metrics?.source) && <span className="mt-2 block">{OFFICIAL_RESOLUTION_POLICY}</span>}
+              {isOfficialClickDeskSource(metrics?.source) && <span className="mt-2 block">{monthStart >= '2026-11-01' ? 'Volume: campo Resolvidos do relatório ClickDesk, nas filas ERP/Fiscal e no intervalo selecionado. Somente o quadro aprovado integra a performance. O CSAT ajustado exclui apenas neutros cuja exclusão foi validada.' : OFFICIAL_RESOLUTION_POLICY}</span>}
               {ownSelection.ambiguous && ' Há mais de uma fila para seu cadastro neste período. O resumo individual fica indisponível até a conferência, sem somar ou escolher uma fila por suposição.'}
               {metrics?.date_basis?.status === 'needs_validation' && ` ${metrics.date_basis.note}`}
             </p></details>
@@ -2215,20 +2173,22 @@ function ChatAnalystPortal({
               <ul className="mt-2 space-y-1">{metrics.reconciliation.excluded?.map(item => <li key={item.ticket_id}>Ticket {item.ticket_id}: {reconciliationReason(item.reason)}</li>)}</ul>
             </details>}
             <ChatSharedPerformanceSummary metric={accumulated} csatGoal={csatGoal} dailyAvailable={clickDeskDailyAvailable(metrics) && monthStart<=clickDeskPublicationDay() && monthEnd>=clickDeskPublicationDay()} />
-            {isOfficialClickDeskSource(metrics?.source) && monthStart>='2026-11-01' && <ChatNeutralReviews start={monthStart} end={monthEnd} analystId={analyst?.id} />}
 
-            <ChatPerformanceDiagnosticPanel diagnostic={diagnostic} />
-
+            <div id="meu-ranking" className="scroll-mt-24">
+              {!podiumContext && <p className="mt-5 text-sm text-slate-400" role="status">Meu ranking: comparação do time aguardando a conferência deste período.</p>}
             {podiumContext && podiumCriteria && (
               <div className="mt-5 rounded-xl border border-cyan-400/15 bg-slate-950/35 p-4">
                 <div className="flex flex-col gap-2 md:flex-row md:items-end md:justify-between">
                   <div>
                     <p className="text-xs font-semibold uppercase tracking-[0.14em] text-cyan-300">
-                      Caminho para o pódio
+                      Meu ranking · {isOnPodium ? 'Pódio do período' : 'Posição no time'}
                     </p>
-                    <h4 className="mt-1 text-lg font-bold text-slate-100">
-                      {podiumCriteria.completed} de 3 critérios cumpridos
+                    <h4 className="mt-1 text-xl font-bold text-slate-100">
+                      {podiumContext.position ? `${podiumContext.position}º de ${podiumContext.total_ranked}` : '—'}
                     </h4>
+                    <p className={`mt-1 text-sm ${podiumContext.eligible ? 'text-emerald-300' : 'text-amber-200'}`}>
+                      {podiumContext.eligible ? 'Elegível ao pódio' : 'Não elegível ao pódio'} · {podiumCriteria.completed} de 3 critérios cumpridos
+                    </p>
                   </div>
                   <p className="text-xs text-slate-500">
                     Média do time: {formatPercentNumber(podiumContext.team_average_attendances)} atendimentos
@@ -2286,20 +2246,24 @@ function ChatAnalystPortal({
                 </div>
 
                 <p className="mt-3 text-xs leading-5 text-slate-500">
-                  A posição no ranking aparece junto do seu perfil. O pódio só é reconhecido quando os três critérios são cumpridos.
+                  Os três critérios do pódio são avaliados em conjunto. A meta individual de CSAT pode ser diferente do critério do pódio.
                 </p>
               </div>
             )}
-
+            </div>
           </>
         )}
       </section>
 
-      <div id="minhas-avaliacoes" className="scroll-mt-24">
-      <AnalystReviews key={`${analyst.id}:${monthStart}:${monthEnd}`} start={monthStart} end={monthEnd} analystId={analyst.id}
+      <section id="minhas-avaliacoes" className="panel scroll-mt-24">
+        <h3 className="text-2xl font-bold">Meu desenvolvimento</h3>
+        <p className="section-subtitle">Entenda seus indicadores e consulte as avaliações e evidências disponíveis.</p>
+        {!loading && metrics && !metrics.erro && accumulated && <ChatPerformanceDiagnosticPanel diagnostic={diagnostic} />}
+        {!loading && !metrics?.erro && isOfficialClickDeskSource(metrics?.source) && monthStart>='2026-11-01' && <ChatNeutralReviews start={monthStart} end={monthEnd} analystId={analyst?.id} />}
+        <AnalystReviews key={`${analyst.id}:${monthStart}:${monthEnd}`} start={monthStart} end={monthEnd} analystId={analyst.id}
         onAnalyze={(id) => void analyzeQualitativeTicket(id)} loadingTicketId={qualitativeLoadingTicketId}
         renderAnalysis={(id) => qualitativeByTicket[id] && openQualitativeTicketId === id ? <QualitativeAnalysisCard result={qualitativeByTicket[id]} reanalyzing={qualitativeLoadingTicketId === id} audience="analyst" /> : null} />
-      </div>
+      </section>
       <section id="minha-rotina" className={loading || metrics?.erro ? 'hidden' : 'panel scroll-mt-24'}>
         <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
           <div>
@@ -2393,7 +2357,7 @@ function ChatAnalystPortal({
               </button>
             </div>
 
-            <p className="mt-3 text-xs text-slate-400">Esta lista reúne tickets persistidos para consulta. Ela pode diferir dos Recebidos do relatório individual; os indicadores acima continuam usando o relatório ClickDesk conciliado.</p>
+            <p className="mt-3 text-xs text-slate-400">Esta lista reúne tickets com autoria confirmada para consulta. Ela pode diferir do volume do relatório individual; os indicadores acima continuam usando o relatório ClickDesk conciliado.</p>
             {dailyTicketsLoading ? (
               <p className="mt-4 text-sm text-slate-400">Carregando seus tickets...</p>
             ) : dailyTickets?.erro ? (
@@ -2497,11 +2461,8 @@ function ChatAnalystPortal({
         )}
       </section>
 
-      <section id="minha-evolucao" className={loading ? 'hidden' : 'panel'}>
-        <p className="text-sm font-semibold uppercase tracking-[0.16em] text-cyan-300">
-          Minha evolução
-        </p>
-        <h3 className="mt-2 text-2xl font-bold">Histórico ClickDesk</h3>
+      <details id="minha-evolucao" className={loading ? 'hidden' : 'panel scroll-mt-24'}>
+        <summary className="cursor-pointer text-lg font-bold text-slate-100">Histórico mensal · ClickDesk <span className="ml-2 text-xs font-normal text-slate-400">Consultar evolução</span></summary>
         <p className="section-subtitle">
           Histórico mensal: não acompanha os filtros de dia, semana ou intervalo acima. O mês atual mostra o acumulado até a última atualização; meses fechados mantêm o resultado aprovado.
         </p>
@@ -2604,7 +2565,7 @@ function ChatAnalystPortal({
         ) : (
           <EmptyState text="Seu histórico ClickDesk será formado a partir das competências disponíveis." />
         )}
-      </section>
+      </details>
 
       {legacySeries.length > 0 && (
         <details id="historico-anterior" className="panel chat-legacy-analyst-history">
