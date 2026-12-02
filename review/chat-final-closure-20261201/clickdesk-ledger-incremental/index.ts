@@ -29,6 +29,27 @@ function closureStillValid(current, statuses, closureTime){
  return !statuses.some(e=>Date.parse(String(e.created_at||e.timestamp))>closureTime&&!closed(e.new??e.to));
 }
 
+// Candidate rating parser, shared semantics with scripts/chat-final-closure-policy.mjs.
+// Preserve note 3 in the legacy non-positive bucket pending neutral review.
+// Conflicting fields are not accepted as a rating.
+export function normalizeRating(ticket: RecordValue): 'positive'|'negative'|null {
+  const labels: Record<string,'positive'|'negative'> = {
+    '1':'negative','2':'negative','3':'negative','4':'positive','5':'positive',
+    pessimo:'negative',ruim:'negative',neutro:'negative',regular:'negative',
+    bom:'positive',boa:'positive',otimo:'positive',otima:'positive',
+    positive:'positive',positiva:'positive',negative:'negative',negativa:'negative',
+    neutral:'negative',good:'positive',bad:'negative',excellent:'positive',terrible:'negative'
+  }
+  for (const value of [ticket.satisfaction,ticket.rating,ticket.csat]) {
+    const v=object(value)
+    const raw=value && typeof value==='object' && !Array.isArray(value) ? [v.rating,v.label,v.sentiment] : [value]
+    const known=[...new Set(raw.map(x=>labels[normalize(text(x))]).filter(Boolean))]
+    if (known.length>1) return null
+    if (known.length===1) return known[0]
+  }
+  return null
+}
+
 export function finalHumanTicket(id: string, messages: unknown[], events: unknown[], ticket: RecordValue, people: Person[], complete: boolean): FinalTicket {
   const base: FinalTicket = { ticket_id: id, analyst_id: null, analyst_name: null, team_id: null, occurred_at: null, occurred_date: null, area: null, message_id: null, satisfaction_label: null, confirmed: false, reason: null, rating_timestamp_warning: false }
   const pending = (reason: string) => ({ ...base, reason })
@@ -90,8 +111,7 @@ export function finalHumanTicket(id: string, messages: unknown[], events: unknow
   const after = departmentEvents.filter(e => Date.parse(text(e.created_at || e.timestamp)) > latestAt).sort((a,b) => Date.parse(text(a.created_at || a.timestamp)) - Date.parse(text(b.created_at || b.timestamp)))
   const area = before.length ? text(before[0].to || before[0].new) : after.length ? text(after[0].from || after[0].old) : ''
   const satisfaction = object(ticket.satisfaction)
-  const sentiment = text(satisfaction.sentiment).toLowerCase()
-  const score = ['positive','negative'].includes(sentiment) ? sentiment as 'positive'|'negative' : null
+  const score = normalizeRating(ticket)
   const ratedAt = text(satisfaction.rated_at || satisfaction.created_at)
   const ratingTimeKnown = Number.isFinite(Date.parse(ratedAt))
   // Official rule: the ticket's explicit evaluation follows its proven final human.
