@@ -2139,11 +2139,6 @@ function ChatAnalystPortal({
             </div>
           )}
         </div>
-        <nav aria-label="Atalhos do painel individual" className="mt-4 flex flex-wrap gap-2 text-sm">
-          {[['meu-resultado','Meu desempenho'],['meu-ranking','Meu ranking'],['minha-rotina','Minha rotina'],['minhas-avaliacoes','Meu desenvolvimento'],['minha-evolucao','Histórico mensal']].map(([id,label])=>(
-            <a key={id} href={'#'+id} className="rounded-md border border-white/10 px-3 py-2 text-slate-200 hover:border-cyan-400/50 focus-visible:outline focus-visible:outline-cyan-300">{label}</a>
-          ))}
-        </nav>
 
         {loading && (
           <p className="mt-5 rounded-lg bg-slate-900 p-4 text-sm text-slate-300">
@@ -12114,9 +12109,38 @@ function ChatProductionContent(){
 )
 }
 
-export default function FixturePortal(){return <div className="chat-production-shell"><main className="min-h-screen mx-auto max-w-7xl p-4 md:p-8"><header className="rounded-lg border border-amber-400/40 bg-amber-400/10 p-4"><p className="font-bold text-amber-200">HOMOLOGAÇÃO CONTROLADA · DADOS FICTÍCIOS</p><p className="text-sm text-slate-300">Data de referência: 02/12/2026. Nenhuma consulta ao ClickDesk, Supabase ou IA. Esta tela não é o painel oficial.</p></header><ChatAnalystPortal analyst={ANALYST} team={TEAM} legacyMetrics={[]} /></main></div>}
-
-
-
-
-
+const fixtureLegacyHistory:ChatMonthlyMetric[]=[{
+ id:'fixture-legacy-september',team_id:TEAM.id,analyst_id:ANALYST.id,month_label:'Setembro de 2026',year:2026,month_number:9,period_start:'2026-09-01',period_end:'2026-09-30',csat:92,review_percentage:30,sending_percentage:40,total_tickets:250,inactive_tickets:0,valid_tickets:250,reviews:75,positive_reviews:69,negative_reviews:6,csat_goal:90,csat_delta:2,general_review_goal:25,status:'Simulação'
+}]
+export default function FixturePortal(){
+ return <div className="chat-production-shell">
+  <main className="chat-app-root">
+    <div className="chat-page-container">
+      <header className="chat-app-topbar">
+        <div className="chat-app-identity">
+          <span className="chat-app-monogram" aria-hidden="true"><PerformanceIcon name="message" size={25}/></span>
+          <div className="chat-app-brand-text">
+            <span className="chat-app-brand-kicker">Central de Performance</span>
+            <strong>Atendimento <span className="chat-brand-divider">/</span> Chat</strong>
+          </div>
+        </div>
+        <div className="chat-app-top-actions">
+          <span className="chat-app-role"><span className="chat-app-role-dot" aria-hidden="true" />Espaço individual</span>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" className="chat-app-back-link" disabled title="Desabilitado na simulação">Alterar senha</button>
+            <button type="button" className="chat-app-back-link" disabled title="Desabilitado na simulação">Sair</button>
+          </div>
+        </div>
+      </header>
+      <div role="status" className="my-3 rounded-lg border border-amber-400/40 bg-amber-400/10 px-4 py-3 text-xs text-amber-200"><strong>HOMOLOGAÇÃO · DADOS FICTÍCIOS</strong> — Referência: 02/12/2026. Sem acesso a contas, ClickDesk, Supabase ou IA.</div>
+      <div className="pnav-layout">
+        <PerformanceNavigation groups={chatAnalystNavigation} label="Meu Chat" subtitle="Seu desenvolvimento"/>
+        <div className="pnav-layout-main chat-app-content">
+          <PerformancePageGuide help={chatAnalystHelp}/>
+          <ChatAnalystPortal analyst={ANALYST} team={TEAM} legacyMetrics={fixtureLegacyHistory}/>
+        </div>
+      </div>
+    </div>
+  </main>
+ </div>
+}
