@@ -19,6 +19,7 @@ test('reopening identifies final cycle',()=>{
 test('official vote must match exact time and label, with reassessment ambiguous',()=>{
  const official=[{rated_at,original_label:'Ótimo'}]
  assert.equal(matchOfficialRating({...vote,label:'Ótimo'},official),true)
+ assert.equal(matchOfficialRating(vote,official),false)
  assert.equal(matchOfficialRating({...vote,label:'Ruim'},official),false)
  assert.equal(matchOfficialRating({...vote,rated_at:'2026-11-01T12:12:00Z'},official),false)
  assert.equal(matchOfficialRating(vote,[...official,{rated_at:'2026-11-01T12:12:00Z',original_label:'Ruim'}]),false)

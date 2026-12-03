@@ -8,7 +8,7 @@ export function matchOfficialRating(satisfaction:unknown,votes:readonly {rated_a
  if(votes.length!==1)return false
  const source=obj(satisfaction),rated=at(source.rated_at??source.created_at),official=at(votes[0].rated_at)
  const label=norm(source.label)
- return Number.isFinite(rated)&&rated===official&&(!label||label===norm(votes[0].original_label))
+ return Number.isFinite(rated)&&rated===official&&!!label&&label===norm(votes[0].original_label)
 }
 export function proveAuditClosure(ticket:unknown,events:unknown,complete:boolean){
  const fail=(reason:string)=>({verified:false as const,kind:'inconclusive' as const,reason})
