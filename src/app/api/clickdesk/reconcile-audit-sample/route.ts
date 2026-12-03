@@ -58,7 +58,7 @@ export async function POST(request: Request) {
     const stable=text(latest.id)===id && Number.isFinite(version) && version===Date.parse(text(latest.updated_at)) && canonical(evidence.ticket)===canonical(latest) && Date.now()<deadline
     const people=(roster.data??[]).map(p=>({id:text(p.id),name:text(p.name),team_id:text(p.team_id)}))
     const closure=proveAuditClosure(evidence.ticket,evidence.events,evidence.complete && stable)
-    const closingPeople=closure.verified?people.filter(p=>normalize(p.name)===normalize(closure.actorName)&&!apprentice(p.name)):[]
+    const closingPeople=closure.verified && closure.kind==='human_candidate'?people.filter(p=>normalize(p.name)===normalize(closure.actorName)&&!apprentice(p.name)):[]
     const beforeRating=closure.verified?evidence.messages.filter(m=>{const row=object(m);const at=Date.parse(text(row.created_at||row.timestamp));return Number.isFinite(at)&&at<Date.parse(closure.ratedAt)}):[]
     const candidate=finalHumanTicket(id,beforeRating,evidence.events,evidence.ticket,people,evidence.complete && stable && closure.verified)
     const humanMatch=closure.verified && closingPeople.length===1
@@ -69,7 +69,7 @@ export async function POST(request: Request) {
       candidate_message_at:candidate.occurred_at,candidate_reason:candidate.reason,
       rating_timestamp_warning:candidate.rating_timestamp_warning,
       rating_at:text(object(evidence.ticket.satisfaction).rated_at || object(evidence.ticket.satisfaction).created_at)||null,
-      closure_actor_verified:humanMatch,closure_kind:humanMatch?'human':'inconclusive',closure_reason:closure.reason,
+      closure_actor_verified:humanMatch || (closure.verified && closure.kind==='ai'),closure_kind:humanMatch?'human':closure.verified && closure.kind==='ai'?'ai':'inconclusive',closure_reason:closure.reason,
       closure_event_id:closure.verified?closure.eventId:null,closure_at:closure.verified?closure.closedAt:null,
       closing_analyst_id:humanMatch?closingPeople[0].id:null,
       contribution_matches_closer:contributionMatchesCloser,
