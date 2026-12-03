@@ -26,6 +26,6 @@ export function createBoundedAuditReader(ticketId: string, get: (path: string) =
     }
     requests++
     try { return await get(path) }
-    catch { stopped = true; throw new Error('audit_source_failed') }
+    catch(error) { stopped = true; throw new Error(error instanceof Error && error.message==='source_rate_limited'?'source_rate_limited':'audit_source_failed') }
   }
 }
