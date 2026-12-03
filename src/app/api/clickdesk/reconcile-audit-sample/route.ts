@@ -52,7 +52,8 @@ export async function POST(request: Request) {
     const closingPeople=closure.verified?people.filter(p=>normalize(p.name)===normalize(closure.actorName)&&!apprentice(p.name)):[]
     const beforeRating=closure.verified?evidence.messages.filter(m=>{const row=object(m);const at=Date.parse(text(row.created_at||row.timestamp));return Number.isFinite(at)&&at<Date.parse(closure.ratedAt)}):[]
     const candidate=finalHumanTicket(id,beforeRating,evidence.events,evidence.ticket,people,evidence.complete && stable && closure.verified)
-    const humanMatch=closure.verified && closingPeople.length===1 && candidate.confirmed && candidate.analyst_id===closingPeople[0].id && !!candidate.occurred_at && Date.parse(candidate.occurred_at)<=Date.parse(closure.closedAt)
+    const humanMatch=closure.verified && closingPeople.length===1
+    const contributionMatchesCloser=humanMatch && candidate.confirmed && candidate.analyst_id===closingPeople[0].id && !!candidate.occurred_at && closure.verified && Date.parse(candidate.occurred_at)<=Date.parse(closure.closedAt)
     // Candidate is not proof of closure actor. Do not persist transcripts or customer content.
     result={history_complete:evidence.complete && stable,version_verified:stable,message_count:evidence.messages.length,event_count:evidence.events.length,
       candidate_analyst_id:candidate.analyst_id,candidate_message_id:candidate.message_id,
@@ -61,7 +62,10 @@ export async function POST(request: Request) {
       rating_at:text(object(evidence.ticket.satisfaction).rated_at || object(evidence.ticket.satisfaction).created_at)||null,
       closure_actor_verified:humanMatch,closure_kind:humanMatch?'human':'inconclusive',closure_reason:closure.reason,
       closure_event_id:closure.verified?closure.eventId:null,closure_at:closure.verified?closure.closedAt:null,
-      closing_analyst_id:humanMatch?closingPeople[0].id:null,definitively_reconciled:false}
+      closing_analyst_id:humanMatch?closingPeople[0].id:null,
+      contribution_matches_closer:contributionMatchesCloser,
+      distinct_human_contributor:humanMatch && candidate.confirmed && candidate.analyst_id!==closingPeople[0].id,
+      transfer_verified:false,definitively_reconciled:false}
     status=evidence.complete && stable?'done':'stopped'
   } catch { /* fail closed; never return upstream response or secrets */ }
   const saved=await admin.from('reconcile_audit_sample_runs').update({status,result,finished_at:new Date().toISOString()}).eq('ticket_id',id).eq('status','running').select('ticket_id')
