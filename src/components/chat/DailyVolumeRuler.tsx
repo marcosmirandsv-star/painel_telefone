@@ -1,7 +1,7 @@
 'use client'
 
 import {useRef, useState} from 'react'
-import {describeDailyVolume,type DailyVolumeDay} from '@/lib/daily-volume'
+import {describeDailyVolume,nextDailyIndex,type DailyVolumeDay} from '@/lib/daily-volume'
 
 export default function DailyVolumeRuler({days,today,peak}:{days:DailyVolumeDay[];today:string|null;peak:string|null}) {
   const [selected,setSelected]=useState<string|null>(null)
@@ -22,7 +22,7 @@ export default function DailyVolumeRuler({days,today,peak}:{days:DailyVolumeDay[
         const current=day.date===today,top=day.date===peak,chosen=day.date===active?.date
         return <button key={day.date} ref={element=>{buttons.current[index]=element}} type="button" aria-pressed={chosen}
           aria-label={`${label(day.date)}: ${describeDailyVolume(day)}${current?', hoje':''}${top?', pico':''}`}
-          onClick={()=>setSelected(day.date)} onKeyDown={event=>{const next=event.key==='ArrowRight'?index+1:event.key==='ArrowLeft'?index-1:null;if(next!==null&&next>=0&&next<days.length){event.preventDefault();setSelected(days[next].date);buttons.current[next]?.focus()}}}
+          onClick={()=>setSelected(day.date)} onKeyDown={event=>{const next=nextDailyIndex(index,event.key,days.length);if(next!==null){event.preventDefault();setSelected(days[next].date);buttons.current[next]?.focus()}}}
           className={`min-w-20 rounded-lg border px-2 py-3 text-center focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300 ${chosen?'border-cyan-300 bg-cyan-300/10':day.covered?'border-white/15 bg-slate-950/40':'border-white/5 bg-slate-950/20'} ${day.covered?'text-slate-100':'text-slate-500'}`}>
           <span className="block text-xs">{label(day.date)}</span>
           <span aria-hidden="true" className={`mx-auto mt-2 block w-8 rounded-t ${day.covered?'bg-cyan-300':'bg-slate-700'}`} style={{height:day.covered?`${Math.max(4,Math.round(day.attendances/max*48))}px`:'4px'}}/>

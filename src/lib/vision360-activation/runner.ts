@@ -192,14 +192,30 @@ export function rejectFaultLanguage(value:unknown):void{
  if(Array.isArray(value)){for(const item of value)rejectFaultLanguage(item);return}
  for(const [key,item] of Object.entries(record(value)))if(key!=='evidence_refs')rejectFaultLanguage(item)
 }
+export function diagnoseReadingDifference(first:ReturnType<typeof validateAnalysis>,second:ReturnType<typeof validateAnalysis>){
+ const key=(ref:{message_id:string;quote:string;scope:string})=>JSON.stringify([ref.message_id,ref.quote,ref.scope])
+ const secondKeys=new Set(second.development_evidence.map(key))
+ const common=first.development_evidence.filter(ref=>secondKeys.has(key(ref)))
+ const sameEvidence=JSON.stringify(first.development_evidence)===JSON.stringify(second.development_evidence)
+ const sameJudgment=first.analyst_takeaway.kind===second.analyst_takeaway.kind&&first.coaching_signal.available===second.coaching_signal.available
+ const narrative=(value:string)=>value.normalize('NFKC').trim().replace(/\s+/g,' ').toLocaleLowerCase('pt-BR')
+ const sameInterpretation=narrative(first.analyst_takeaway.summary)===narrative(second.analyst_takeaway.summary)
+  &&(!first.coaching_signal.available||narrative(first.coaching_signal.summary)===narrative(second.coaching_signal.summary))
+ const sameResponsibility=first.human_influence.classification===second.human_influence.classification
+  &&first.controllability.classification===second.controllability.classification
+ const needsOwnEvidence=['maintain','develop'].includes(first.analyst_takeaway.kind)||first.coaching_signal.available
+ const reasons=[!sameEvidence?'evidence_selection':null,!sameInterpretation?'interpretation':null,!sameJudgment?'judgment':null,!sameResponsibility?'responsibility':null,needsOwnEvidence&&!common.length?'insufficient_shared_evidence':null].filter((v):v is string=>v!==null)
+ return {reasons,common,safeAgreement:sameJudgment&&sameInterpretation&&sameResponsibility&&(!needsOwnEvidence||common.length>0)}
+}
 export function combineReadings(first:ReturnType<typeof validateAnalysis>,second:ReturnType<typeof validateAnalysis>){
- const agreed=first.analyst_takeaway.kind===second.analyst_takeaway.kind&&first.coaching_signal.available===second.coaching_signal.available&&JSON.stringify(first.development_evidence)===JSON.stringify(second.development_evidence)
+ const difference=diagnoseReadingDifference(first,second)
+ const agreed=difference.safeAgreement
  const limitation='As duas leituras não convergiram sobre a contribuição observada. O resultado permanece inconclusivo e requer revisão da gestão.'
- return {...second,...(!agreed?{
+ return {...second,...(agreed?{development_evidence:difference.common}:{}),...(!agreed?{
   analyst_takeaway:{kind:'none' as const,summary:limitation,confidence:'low' as const},
   coaching_signal:{available:false,summary:limitation},development_evidence:[],dimension_confidence:{...second.dimension_confidence,professional_development:'low' as const},
   limitations:[...second.limitations,limitation],
- }:{}),_two_independent_readings:true,_readings_agreed:agreed,_independent_readings:[first,second]}
+ }:{}),_two_independent_readings:true,_readings_agreed:agreed,_reading_difference_reasons:difference.reasons,_independent_readings:[first,second]}
 }
 export async function runActivation(options:{ids:readonly string[];allowlist:readonly string[];store:Store;env:Record<string,string|undefined>;fetchImpl?:typeof fetch;textOnly?:boolean}){
  if(options.ids.length<1||options.ids.length>2||new Set(options.ids).size!==options.ids.length||options.ids.some(id=>!options.allowlist.includes(id)))throw Error('scope_invalid')

@@ -32,6 +32,7 @@ import { PerformanceNavigation, PerformancePageGuide } from '@/components/ui/Per
 import { chatManagementNavigation, chatAnalystNavigation, chatManagementHelp, chatAnalystHelp } from '@/lib/performance-guides'
 import ClickDeskVerifiedDailyVolume from '@/components/chat/ClickDeskVerifiedDailyVolume'
 import DailyVolumeRuler from '@/components/chat/DailyVolumeRuler'
+import {periodDates} from '@/lib/daily-volume'
 const QUALITATIVE_ANALYSIS_ENABLED_FOR_ANALYSTS = true
 
 const OFFICIAL_RESOLUTION_POLICY = 'Campo Recebidos do relatório ClickDesk, nas filas ERP/Fiscal e no intervalo selecionado. A performance inclui somente os analistas do quadro aprovado; o total operacional pode incluir outros responsáveis e atendimentos sem responsável. As capturas são atualizadas a cada 30 minutos. O CSAT ajustado exclui somente neutros externos comprovados; todas as avaliações continuam na participação.'
@@ -5593,10 +5594,7 @@ function ChatModuleDashboard({
     chat2OperationPeriodEnd &&
     clickDeskPersistedMetrics.period.start <= chat2OperationPeriodEnd
   ) {
-    const cursor = new Date(`${clickDeskPersistedMetrics.period.start}T00:00:00Z`)
-    const limit = new Date(`${chat2OperationPeriodEnd}T00:00:00Z`)
-    while (cursor <= limit) {
-      const date = cursor.toISOString().slice(0, 10)
+    for (const date of periodDates(clickDeskPersistedMetrics.period.start, chat2OperationPeriodEnd)) {
       const persistedDay = chat2OperationDailyMap.get(date)
       const covered = Boolean(persistedDay)
       chat2OperationDailyRuler.push(
@@ -5613,7 +5611,6 @@ function ChatModuleDashboard({
               review_percentage: null,
             },
       )
-      cursor.setUTCDate(cursor.getUTCDate() + 1)
     }
   }
 

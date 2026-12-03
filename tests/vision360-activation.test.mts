@@ -1,4 +1,4 @@
-import {combineReadings} from '../src/lib/vision360-activation/runner.ts'
+import {combineReadings,diagnoseReadingDifference} from '../src/lib/vision360-activation/runner.ts'
 import {EvidenceReferenceFailure} from '../src/lib/vision360-activation/runner.ts'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
@@ -148,6 +148,33 @@ test('disagreement retains both verified readings and cannot assert human influe
  assert.equal(combined.analyst_takeaway.kind,'none')
  assert.equal(combined._independent_readings.length,2)
  assert.equal(combined.exclusion_eligible,false)
+})
+
+test('citation selection alone cannot erase identical verified guidance',async()=>{
+ const extraMessage={...msg,id:'m2',body:'Também confirmei o procedimento correto com o cliente antes de concluir.'}
+ const messages=[msg,extraMessage]
+ const e=await readEvidence('1098006',context,async path=>path.endsWith('/messages')?{messages}:path.endsWith('/events')?{events:[]}:{...detail,messages})
+ const common={message_id:'m1',quote:msg.body,scope:'analyst_behavior'}
+ const extra={message_id:'m2',quote:extraMessage.body,scope:'analyst_behavior'}
+ const a=validateAnalysis({...generated,evidence_refs:[common,extra]},e.prepared,'positive')
+ const b=validateAnalysis({...generated,evidence_refs:[common]},e.prepared,'positive')
+ const combined=combineReadings(a,b)
+ assert.equal(combined._readings_agreed,true)
+ assert.deepEqual(combined.development_evidence,[common])
+ assert.deepEqual(combined._reading_difference_reasons,['evidence_selection'])
+ assert.equal(combined.exclusion_eligible,false)
+})
+
+test('different judgments, responsibility or unsupported guidance stay inconclusive',async()=>{
+ const e=await readEvidence('1098006',context,get)
+ const base=validateAnalysis(generated,e.prepared,'positive')
+ const maintain={...base,analyst_takeaway:{kind:'maintain' as const,summary:'Mantenha a orientação verificada.',confidence:'medium' as const}}
+ const develop={...maintain,analyst_takeaway:{...maintain.analyst_takeaway,kind:'develop' as const}}
+ assert.ok(diagnoseReadingDifference(maintain,develop).reasons.includes('judgment'))
+ assert.equal(combineReadings(maintain,develop)._readings_agreed,false)
+ const noCommon={...maintain,development_evidence:[]}
+ assert.ok(diagnoseReadingDifference(maintain,noCommon).reasons.includes('insufficient_shared_evidence'))
+ assert.equal(combineReadings(maintain,noCommon).analyst_takeaway.kind,'none')
 })
 
 test('one503 retry respects five-minute cooldown and cannot repeat',()=>{
