@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react'
 import * as XLSX from 'xlsx'
 import { supabase } from '@/lib/supabase'
+import { passwordLinkKind } from '@/lib/password-link'
 import { withRequestDeadline } from '@/lib/request-deadline'
 import { createSessionIdentityGuard } from '@/lib/session-identity'
 import { calculateAverageCsat, calculateChatAverage, calculateTeamPerformance } from '@/lib/indicators'
@@ -12099,7 +12100,7 @@ function ChatProductionContent(){
    else nextUrl.searchParams.set('view',tab)
    window.history.replaceState(window.history.state,'',nextUrl.pathname+nextUrl.search+nextUrl.hash)
  },[state,tab])
- useEffect(()=>{if(!enabled)return;let cancelled=false;const identityChanged=createSessionIdentityGuard();const {data:{subscription}}=supabase.auth.onAuthStateChange((_event,session)=>{if(identityChanged(session?.user)){if(!session?.user)window.location.replace('/');else window.location.reload()}});void(async()=>{try{
+ useEffect(()=>{if(!enabled)return;let cancelled=false;const currentUrl=new URL(window.location.href);if(passwordLinkKind(currentUrl.href)){window.location.replace('/'+currentUrl.search+currentUrl.hash);return}const identityChanged=createSessionIdentityGuard();const {data:{subscription}}=supabase.auth.onAuthStateChange((event,session)=>{if(event==='PASSWORD_RECOVERY'){const url=new URL(window.location.href);window.location.replace('/?type=recovery'+url.hash);return}if(identityChanged(session?.user)){if(!session?.user)window.location.replace('/');else window.location.reload()}});void(async()=>{try{
   const auth=await supabase.auth.getUser();if(identityChanged(auth.data.user)){window.location.reload();return}if(!auth.data.user)throw Error('Entre no sistema para acessar o Chat.')
   const profile=await supabase.from('profiles').select('role,chat_analyst_id').eq('id',auth.data.user.id).single();if(profile.error)throw Error('Perfil indisponível.')
   const role=normalizeUserRole(profile.data.role),chatId=profile.data.chat_analyst_id
