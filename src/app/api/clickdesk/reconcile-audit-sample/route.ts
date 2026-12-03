@@ -8,6 +8,15 @@ import { proveAuditClosure } from '@/lib/clickdesk-reconcile-closure'
 
 export const runtime = 'nodejs'
 export const maxDuration = 180
+// Compare all returned detail fields, independent of object key ordering.
+function canonical(value:unknown):string {
+  if(Array.isArray(value))return '['+value.map(canonical).join(',')+']'
+  if(value!==null&&typeof value==='object'){
+    const row=object(value)
+    return '{'+Object.keys(row).sort().map(k=>JSON.stringify(k)+':'+canonical(row[k])).join(',')+'}'
+  }
+  return JSON.stringify(value)??'null'
+}
 const reply = (body: unknown, status = 200) => Response.json(body,{status,headers:{'Cache-Control':'no-store'}})
 
 export async function POST(request: Request) {
@@ -38,7 +47,7 @@ export async function POST(request: Request) {
         headers:{Authorization:'Bearer '+key,'X-Account-Id':account,Accept:'application/json'},
         signal:AbortSignal.any([abort.signal,AbortSignal.timeout(Math.min(12000,remaining))])
       })
-      if(!response.ok) throw Error('source_http_error')
+      if(!response.ok){abort.abort();throw Error(response.status===429?'source_rate_limited':'source_http_error')}
       const raw=await response.text()
       try{return JSON.parse(raw)}catch{return raw}
     })
@@ -46,7 +55,7 @@ export async function POST(request: Request) {
     const latestRaw=object(await get('/tickets/'+id))
     const latest=object(latestRaw.ticket||latestRaw.data||latestRaw)
     const version=Date.parse(text(evidence.ticket.updated_at))
-    const stable=text(latest.id)===id && Number.isFinite(version) && version===Date.parse(text(latest.updated_at)) && Date.now()<deadline
+    const stable=text(latest.id)===id && Number.isFinite(version) && version===Date.parse(text(latest.updated_at)) && canonical(evidence.ticket)===canonical(latest) && Date.now()<deadline
     const people=(roster.data??[]).map(p=>({id:text(p.id),name:text(p.name),team_id:text(p.team_id)}))
     const closure=proveAuditClosure(evidence.ticket,evidence.events,evidence.complete && stable)
     const closingPeople=closure.verified?people.filter(p=>normalize(p.name)===normalize(closure.actorName)&&!apprentice(p.name)):[]
@@ -67,7 +76,7 @@ export async function POST(request: Request) {
       distinct_human_contributor:humanMatch && candidate.confirmed && candidate.analyst_id!==closingPeople[0].id,
       transfer_verified:false,definitively_reconciled:false}
     status=evidence.complete && stable?'done':'stopped'
-  } catch { /* fail closed; never return upstream response or secrets */ }
+  } catch(error) { result={reason:error instanceof Error && error.message==='source_rate_limited'?'source_rate_limited':'history_read_failed'} }
   const saved=await admin.from('reconcile_audit_sample_runs').update({status,result,finished_at:new Date().toISOString()}).eq('ticket_id',id).eq('status','running').select('ticket_id')
   if(saved.error || saved.data?.length!==1) return reply({error:'settlement_failed'},503)
   return reply({ticket_id:id,status,result},status==='done'?200:422)
