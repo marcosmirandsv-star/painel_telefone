@@ -37,7 +37,7 @@ async function executeSlot(id:typeof IDS[number]){
 }
 async function executeReprocess(id:typeof REPROCESS_IDS[number]){
  if(!production())return json({error:'production_only'},403)
- if(Date.now()>=Date.parse('2026-12-04T00:00:00Z'))return json({status:'expired'})
+ if(Date.now()>=Date.parse('2026-12-04T03:00:00Z'))return json({status:'expired'})
  const secret=process.env.CRON_SECRET
  if(!secret)return json({error:'configuration_unavailable'},503)
  const admin=adminClient()
@@ -72,7 +72,7 @@ export async function GET(request:Request,{params}:{params:Promise<{slot:string}
    // Cron delivery can be delayed or reordered. Resume the first unfinished
    // authorized ticket; the SQL admission guard remains the atomic authority.
    if(!production())return json({error:'production_only'},403)
-   if(Date.now()>=Date.parse('2026-12-04T00:00:00Z'))return json({status:'expired'})
+   if(Date.now()>=Date.parse('2026-12-04T03:00:00Z'))return json({status:'expired'})
    const {data,error}=await adminClient().from('vision360_six_dispatch_20261203').select('ticket_id,status')
    if(error||!data)return json({error:'dispatch_state_unavailable'},503)
    if(data.some(row=>row.status!=='done'))return json({status:'blocked'})
