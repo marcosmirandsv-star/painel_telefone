@@ -68,7 +68,18 @@ export async function GET(request:Request,{params}:{params:Promise<{slot:string}
  const {slot}=await params
  if(/^(?:[7-9]|1[0-2])$/.test(slot)){
   const id=REPROCESS_IDS[Number(slot)-7]
-  if(isCxCron(request))return executeReprocess(id)
+  if(isCxCron(request)){
+   // Cron delivery can be delayed or reordered. Resume the first unfinished
+   // authorized ticket; the SQL admission guard remains the atomic authority.
+   if(!production())return json({error:'production_only'},403)
+   if(Date.now()>=Date.parse('2026-12-04T00:00:00Z'))return json({status:'expired'})
+   const {data,error}=await adminClient().from('vision360_six_dispatch_20261203').select('ticket_id,status')
+   if(error||!data)return json({error:'dispatch_state_unavailable'},503)
+   if(data.some(row=>row.status!=='done'))return json({status:'blocked'})
+   const next=REPROCESS_IDS.find(ticket=>!data.some(row=>row.ticket_id===ticket))
+   if(!next)return json({status:'complete'})
+   return executeReprocess(next)
+  }
   return handle(async()=>{
    const {admin}=await master(request)
    const [q,d]=await Promise.all([
