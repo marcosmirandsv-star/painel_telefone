@@ -20,6 +20,7 @@ export function proveAuditClosure(ticket:unknown,events:unknown,complete:boolean
  const id=final.id
  const eventId=typeof id==='string'||typeof id==='number'?String(id):''
  if(!eventId)return fail('closure_event_id_missing')
+ if(actorType==='ai'&&actorName)return {verified:true as const,kind:'ai' as const,reason:'explicit_ai_status_event',actorName,eventId,closedAt:new Date(end).toISOString(),ratedAt:new Date(rated).toISOString()}
  if(!['user','agent','human'].includes(actorType)||!actorName||actor.is_bot===true||final.is_bot===true)return fail('closure_actor_type_unverified')
  return {verified:true as const,kind:'human_candidate' as const,reason:'explicit_human_status_event',actorName,eventId,closedAt:new Date(end).toISOString(),ratedAt:new Date(rated).toISOString()}
 }
