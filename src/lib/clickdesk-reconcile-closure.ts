@@ -13,6 +13,11 @@ export function proveAuditClosure(ticket:unknown,events:unknown,complete:boolean
  const rows=events.map(obj).filter(e=>e.field==='status')
  const time=(e:Record<string,unknown>)=>at(e.created_at??e.timestamp)
  if(!rows.length||rows.some(e=>!Number.isFinite(time(e))||!known(e.old??e.from)||!known(e.new??e.to)))return fail('status_history_unverified')
+ const ordered=rows.slice().sort((a,b)=>time(a)-time(b))
+ if(ordered.some((e,i)=>i>0&&(time(e)===time(ordered[i-1])||closed(e.old??e.from)!==closed(ordered[i-1].new??ordered[i-1].to))))return fail('status_chain_ambiguous')
+ const reopenings=ordered.filter(e=>closed(e.old??e.from)&&!closed(e.new??e.to))
+ const cycleStart=reopenings.length?time(reopenings[reopenings.length-1]):at(t.created_at)
+ if(!Number.isFinite(cycleStart)||cycleStart>=end)return fail('cycle_start_unverified')
  const final=rows.filter(e=>closed(e.new??e.to)&&!closed(e.old??e.from)).sort((a,b)=>time(a)-time(b)).at(-1)
  if(!final||time(final)!==end||rows.some(e=>e!==final&&time(e)>=end))return fail('closure_unverified')
  const actorType=norm(final.actor_type),actor= obj(final.actor)
@@ -20,7 +25,7 @@ export function proveAuditClosure(ticket:unknown,events:unknown,complete:boolean
  const id=final.id
  const eventId=typeof id==='string'||typeof id==='number'?String(id):''
  if(!eventId)return fail('closure_event_id_missing')
- if(actorType==='ai'&&actorName)return {verified:true as const,kind:'ai' as const,reason:'explicit_ai_status_event',actorName,eventId,closedAt:new Date(end).toISOString(),ratedAt:new Date(rated).toISOString()}
+ if(actorType==='ai'&&actorName)return {verified:true as const,kind:'ai' as const,reason:'explicit_ai_status_event',actorName,eventId,cycleStartedAt:new Date(cycleStart).toISOString(),reopeningCount:reopenings.length,closedAt:new Date(end).toISOString(),ratedAt:new Date(rated).toISOString()}
  if(!['user','agent','human'].includes(actorType)||!actorName||actor.is_bot===true||final.is_bot===true)return fail('closure_actor_type_unverified')
- return {verified:true as const,kind:'human_candidate' as const,reason:'explicit_human_status_event',actorName,eventId,closedAt:new Date(end).toISOString(),ratedAt:new Date(rated).toISOString()}
+ return {verified:true as const,kind:'human_candidate' as const,reason:'explicit_human_status_event',actorName,eventId,cycleStartedAt:new Date(cycleStart).toISOString(),reopeningCount:reopenings.length,closedAt:new Date(end).toISOString(),ratedAt:new Date(rated).toISOString()}
 }
