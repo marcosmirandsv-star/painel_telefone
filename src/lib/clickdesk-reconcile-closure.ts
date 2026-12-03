@@ -8,6 +8,7 @@ export function proveAuditClosure(ticket:unknown,events:unknown,complete:boolean
  const fail=(reason:string)=>({verified:false as const,kind:'inconclusive' as const,reason})
  const t=obj(ticket),s=obj(t.satisfaction),end=at(t.closed_at),rated=at(s.rated_at)
  if(!complete||!closed(t.status)||!Number.isFinite(end)||!Number.isFinite(rated)||end>=rated)return fail('snapshot_or_chronology_unverified')
+ if(typeof s.rating!=='number'||!Number.isInteger(s.rating)||s.rating<1||s.rating>5||!['positive','negative','neutral'].includes(norm(s.sentiment)))return fail('rating_value_unverified')
  if(!Array.isArray(s.history)||s.history.length!==1||at(obj(s.history[0]).rated_at??obj(s.history[0]).created_at??obj(s.history[0]).timestamp)!==rated||obj(s.history[0]).rating!==s.rating||obj(s.history[0]).sentiment!==s.sentiment)return fail('rating_history_ambiguous')
  if(!Array.isArray(events))return fail('events_missing')
  const rows=events.map(obj).filter(e=>e.field==='status')
