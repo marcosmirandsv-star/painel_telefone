@@ -5,6 +5,7 @@ export const runtime='nodejs'
 export const dynamic='force-dynamic'
 export const maxDuration=300
 const IDS=['1095970','1096736','1097741','1098478','1098557','1098046'] as const
+const REPROCESS_IDS=['1082449','1082894','1082926','1086522','1093401','1094762'] as const
 const json=(data:unknown,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}})
 const production=()=>process.env.VERCEL_ENV==='production'&&process.env.NEXT_PUBLIC_SUPABASE_URL==='https://qmetbydkepfdgfqkdkai.supabase.co'
 async function master(request:Request){
@@ -34,10 +35,50 @@ async function executeSlot(id:typeof IDS[number]){
  const outcome=await admin.rpc('vision360_auto_result_20261202',{p_ticket:id})
  return json({ticket_id:id,status,worker_http_status:http,outcome:outcome.error?'technical_stop':outcome.data},status==='done'?200:503)
 }
+async function executeReprocess(id:typeof REPROCESS_IDS[number]){
+ if(!production())return json({error:'production_only'},403)
+ if(Date.now()>=Date.parse('2026-12-04T00:00:00Z'))return json({status:'expired'})
+ const secret=process.env.CRON_SECRET
+ if(!secret)return json({error:'configuration_unavailable'},503)
+ const admin=adminClient()
+ const admitted=await admin.rpc('admit_vision360_six_dispatch_20261203',{p_ticket:id})
+ if(admitted.error)return json({error:'admission_unavailable'},503)
+ if(admitted.data!==true)return json({ticket_id:id,status:'not_admitted'})
+ let status:'done'|'stopped'='stopped',http:number|null=null
+ try{
+  const result=await executeWorker(new Request('https://painel-telefone.vercel.app/api/clickdesk/vision360-worker',{method:'POST',headers:{Authorization:'Bearer '+secret,'Content-Type':'application/json'},body:JSON.stringify({ticket_id:id})}))
+  http=result.status
+  const [queue,analysis]=await Promise.all([
+   admin.from('clickdesk_360_work_queue').select('status,attempts,lease_token').eq('ticket_id',id).single(),
+   admin.from('clickdesk_qualitative_analyses').select('analysis,validation_status').eq('clickdesk_ticket_id',id).maybeSingle(),
+  ])
+  const a=analysis.data?.analysis
+  if(result.ok&&!queue.error&&!analysis.error&&queue.data?.status==='done'&&queue.data.attempts===2&&queue.data.lease_token===null
+   &&analysis.data?.validation_status==='pending'&&a?.exclusion_eligible===false&&a?.primary_cause?.category==='unclear'
+   &&a?.dimension_confidence?.rating_cause==='low'&&a?._two_independent_readings===true
+   &&Array.isArray(a?.evidence_refs)&&a.evidence_refs.length>0)status='done'
+ }catch{/* Any uncertain result stops subsequent slots; never retry automatically. */}
+ const settled=await admin.from('vision360_six_dispatch_20261203').update({status,worker_http_status:http,finished_at:new Date().toISOString()}).eq('ticket_id',id).eq('status','running').select('ticket_id').single()
+ if(settled.error||!settled.data)return json({ticket_id:id,status:'unconfirmed'},503)
+ return json({ticket_id:id,status,worker_http_status:http},status==='done'?200:503)
+}
 
 // GET from Vercel cron executes; a Master GET only reads the durable result.
 export async function GET(request:Request,{params}:{params:Promise<{slot:string}>}){
  const {slot}=await params
+ if(/^(?:[7-9]|1[0-2])$/.test(slot)){
+  const id=REPROCESS_IDS[Number(slot)-7]
+  if(isCxCron(request))return executeReprocess(id)
+  return handle(async()=>{
+   const {admin}=await master(request)
+   const [q,d]=await Promise.all([
+    admin.from('clickdesk_360_work_queue').select('ticket_id,status,attempts,error_code,completed_at').eq('ticket_id',id).single(),
+    admin.from('vision360_six_dispatch_20261203').select('ticket_id,status,worker_http_status,requested_at,finished_at').eq('ticket_id',id).maybeSingle(),
+   ])
+   if(q.error||d.error||!q.data)throw new ApiError(503,'Estado indisponível.')
+   return json({tickets:[{...q.data,dispatch:d.data??null}]})
+  })
+ }
  if(!/^[1-6]$/.test(slot))return json({error:'scope_invalid'},400)
  const id=IDS[Number(slot)-1]
  if(isCxCron(request))return executeSlot(id)
