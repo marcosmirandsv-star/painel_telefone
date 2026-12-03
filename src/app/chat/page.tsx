@@ -31,6 +31,7 @@ import { PerformanceIcon } from '@/components/ui/performance-icons'
 import { PerformanceNavigation, PerformancePageGuide } from '@/components/ui/PerformanceNavigation'
 import { chatManagementNavigation, chatAnalystNavigation, chatManagementHelp, chatAnalystHelp } from '@/lib/performance-guides'
 import ClickDeskVerifiedDailyVolume from '@/components/chat/ClickDeskVerifiedDailyVolume'
+import DailyVolumeRuler from '@/components/chat/DailyVolumeRuler'
 const QUALITATIVE_ANALYSIS_ENABLED_FOR_ANALYSTS = true
 
 const OFFICIAL_RESOLUTION_POLICY = 'Campo Recebidos do relatório ClickDesk, nas filas ERP/Fiscal e no intervalo selecionado. A performance inclui somente os analistas do quadro aprovado; o total operacional pode incluir outros responsáveis e atendimentos sem responsável. As capturas são atualizadas a cada 30 minutos. O CSAT ajustado exclui somente neutros externos comprovados; todas as avaliações continuam na participação.'
@@ -8031,70 +8032,16 @@ function ChatModuleDashboard({
 
           {chat2OperationCoveredDays.length > 0 ? (
             <>
-              <div className="mt-5 space-y-4">
-                <TrendLineChart
-                  label="Evolução diária · últimos 14 dias cobertos"
-                  points={chat2OperationRecentDailyPoints}
-                  singlePointLabel="Apenas um dia disponível para leitura."
-                  latestPointLabel="Último dia"
-                  highlightedPointLabel="Dia destacado"
-                />
-                <details>
-                  <summary className="cursor-pointer text-sm text-slate-400">Comparar dias da semana</summary>
-                <BarTrend
-                  label="Média de atendimentos por dia da semana"
-                  points={chat2OperationWeekdayPoints}
-                />
-                </details>
-              </div>
-
-              <div className="mt-5 rounded-lg border border-white/10 bg-slate-900/45 p-4">
-                <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
-                  <div>
-                    <p className="text-xs font-semibold uppercase tracking-[0.12em] text-slate-500">Dias do período</p>
-                    <strong className="mt-1 block text-sm text-slate-200">Volume consolidado por dia</strong>
-                  </div>
-                  <span className="text-xs text-slate-500">
-                    {chat2OperationPeakWeekday
-                      ? `Maior média semanal: ${chat2OperationPeakWeekday.label} · ${formatChatCount(chat2OperationPeakWeekday.value)} atendimentos`
-                      : 'Padrão semanal ainda sem base suficiente'}
-                  </span>
-                </div>
-
-                <div className="mt-4 flex gap-2 overflow-x-auto pb-2">
-                  {chat2OperationDailyRuler.map((item) => {
-                    const isToday = chat2OperationTodayDate === item.date
-                    const isPeak = chat2OperationPeakDay?.date === item.date
-                    return (
-                      <div
-                        key={item.date}
-                        className={`min-w-20 rounded-lg border px-3 py-3 text-center ${
-                          !item.covered
-                            ? 'border-white/5 bg-slate-950/20 text-slate-600'
-                            : isPeak
-                              ? 'border-amber-300/35 bg-amber-300/5'
-                              : isToday
-                                ? 'border-cyan-300/35 bg-cyan-300/5'
-                                : 'border-white/10 bg-slate-950/40'
-                        }`}
-                        title={
-                          item.covered
-                            ? `${formatDate(item.date)} · ${formatChatCount(item.attendances)} atendimento(s)`
-                            : `${formatDate(item.date)} · sem base diária`
-                        }
-                      >
-                        <span className="block text-[11px] text-slate-500">{item.date.slice(8, 10)}</span>
-                        <strong className="mt-1 block text-lg tabular-nums">
-                          {item.covered ? formatChatCount(item.attendances) : '—'}
-                        </strong>
-                        <span className="mt-1 block text-[10px] text-slate-500">
-                          {isPeak ? 'pico' : isToday ? 'hoje' : ''}
-                        </span>
-                      </div>
-                    )
-                  })}
-                </div>
-              </div>
+              <DailyVolumeRuler
+                key={`${clickDeskPersistedMetrics?.period?.start}:${chat2OperationPeriodEnd}:${selectedTeamId}`}
+                days={chat2OperationDailyRuler}
+                today={chat2OperationTodayDate}
+                peak={chat2OperationPeakDay?.date ?? null}
+              />
+              <details className="mt-4">
+                <summary className="cursor-pointer text-sm text-slate-400">Comparar médias por dia da semana</summary>
+                <BarTrend label="Média de atendimentos por dia da semana" points={chat2OperationWeekdayPoints} />
+              </details>
 
               {clickDeskPersistedMetrics?.date_basis?.status === 'needs_validation' && (
                 <div className="mt-4 rounded-lg border border-amber-400/20 bg-amber-400/5 px-4 py-3 text-xs leading-5 text-amber-100">
