@@ -17,6 +17,16 @@ test('changed source version blocks evidence',async()=>{let detailReads=0;const 
 test('missing rating timestamp, mismatched content and attachments block source',async()=>{const e=await readEvidence('1098006',{...context,ratedAt:''},async path=>path.endsWith('/messages')?{messages:[{...msg,body:'Different content',attachments:[{id:'file'}]}]}:get(path));assert.ok(e.gaps.includes('source_messages_not_corroborated'));assert.ok(e.gaps.includes('rating_timestamp_invalid'))})
 test('same rating minute is not usable evidence',async()=>{const e=await readEvidence('1098006',{...context,ratedAt:'2026-11-17T18:38:59Z'},get);assert.ok(e.gaps.includes('own_public_message_before_rating_missing'))})
 test('partial results force unclear cause, low confidence and no CSAT exclusion',async()=>{const e=await readEvidence('1098006',context,get);const a=validateAnalysis(generated,e.prepared,'positive');assert.equal(a._analysis_version,3);assert.equal(a.primary_cause.category,'unclear');assert.equal(a.primary_cause.confidence,'low');assert.equal(a.exclusion_eligible,false)})
+test('development relies on own public evidence while rating causality remains unproven',async()=>{
+ const e=await readEvidence('1098006',context,get)
+ const proposed={...generated,controllability:{classification:'analyst',summary:'Orientação registrada.'},coaching_signal:{available:true,summary:'Praticar confirmação do próximo passo.'},analyst_takeaway:{kind:'develop',summary:'Em próximo atendimento, confirmar com o cliente o próximo passo.',confidence:'high'},cx_coaching:{practice_to_improve:'Em próximo atendimento, confirmar o próximo passo após a explicação.',verification_check:'Conferir mensagem pública com confirmação do próximo passo.'}}
+ const a=validateAnalysis(proposed,e.prepared,'negative')
+ assert.equal(a.analyst_takeaway.kind,'develop');assert.equal(a.coaching_signal.available,true)
+ assert.equal(a.primary_cause.category,'unclear');assert.equal(a.human_influence.classification,'unclear');assert.equal(a.controllability.classification,'unclear')
+ assert.equal(a.dimension_confidence.rating_cause,'low');assert.equal(a.dimension_confidence.professional_development,'medium')
+ assert.deepEqual(a.development_evidence,[{message_id:'m1',quote:msg.body,scope:'analyst_behavior'}]);assert.equal(a.exclusion_eligible,false)
+ assert.throws(()=>validateAnalysis({...proposed,evidence_refs:[{message_id:'m1',quote:msg.body,scope:'context'}]},e.prepared,'negative'),/own_public_evidence_required/)
+})
 test('bad quote or unknown id rejects and third-party author cannot prove behavior',async()=>{const e=await readEvidence('1098006',context,get);assert.throws(()=>validateAnalysis({...generated,evidence_refs:[{message_id:'m1',quote:'Quote never said by anyone',scope:'context'}]},e.prepared,'positive'),/reference/);assert.throws(()=>validateAnalysis(generated,{...e.prepared,analystName:'Someone else'},'positive'),/own_public/);assert.throws(()=>validateAnalysis({...generated,human_influence:{classification:'worsened'}},e.prepared,'positive'),/partial_coverage/)})
 test('scope rejects other tickets before claim or network',async()=>{const s=store(),r=request();await assert.rejects(runActivation({ids:['1098085'],allowlist:['1098006','1082449'],store:s.implementation,env,fetchImpl:r.fetchImpl}),/scope_invalid/);assert.deepEqual(s.claimed,[]);assert.equal(r.count(),0)})
 test('small executor does exactly two reads then finish, no implicit global claim',async()=>{const s=store(),r=request();const result=await runActivation({ids:['1098006'],allowlist:['1098006','1082449'],store:s.implementation,env,fetchImpl:r.fetchImpl});assert.deepEqual(s.claimed,['1098006']);assert.equal(r.count(),2);assert.equal(s.saved.length,1);assert.equal(s.failed.length,0);assert.equal(record(result.results[0]).status,'done');assert.equal(result.csat_changed,false);assert.ok(!JSON.stringify(result).includes('s-provider'))})
@@ -38,7 +48,7 @@ test('accusations are rejected in every narrative field before and after normali
   assert.throws(()=>validateAnalysis(changed,evidence.prepared,'positive'),/partial_coverage_fault_language/,section+'.'+key)
  }
  assert.throws(()=>rejectFaultLanguage({cx_coaching:{source:'normalized',observable_analyst_behavior:'O analista falhou'}}),/fault_language/)
- assert.throws(()=>validateAnalysis({...generated,analyst_takeaway:{kind:'develop',summary:'Proposta futura para confirmar a próxima ação.'}},evidence.prepared,'positive'),/development_judgment/)
+ assert.throws(()=>validateAnalysis({...generated,analyst_takeaway:{kind:'develop',summary:'Proposta futura para confirmar a próxima ação.'}},evidence.prepared,'positive'),/development_evidence_required/)
 })
 test('message text is redacted before prompt and references must match redacted text',async()=>{
  const m={...msg,body:msg.body+' Contato: private@example.com https://private.example/secret CPF 123.456.789-00 telefone (11) 99999-9999'}
@@ -119,7 +129,7 @@ test('uncorroborated content reports unverified coverage without asserting agree
 test('disagreement retains both verified readings and cannot assert human influence',async()=>{
  const e=await readEvidence('1098006',context,get)
  const first=validateAnalysis(generated,e.prepared,'positive')
- const second={...first,human_influence:{classification:'neutral' as const,summary:'A mudança não foi estabelecida.',confidence:'low' as const}}
+ const second={...first,analyst_takeaway:{kind:'context' as const,summary:'Contexto operacional.',confidence:'low' as const}}
  const combined=combineReadings(first,second)
  assert.equal(combined._readings_agreed,false)
  assert.equal(combined.human_influence.classification,'unclear')
