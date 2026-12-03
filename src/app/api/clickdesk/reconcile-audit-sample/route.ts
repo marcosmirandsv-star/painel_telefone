@@ -1,0 +1,56 @@
+import { isCxCron } from '@/lib/cx360-diagnostics-server'
+import { productionReadAdmin, readTicketHistory } from '@/lib/clickdesk-final-owner-server'
+import { finalHumanTicket, object, text } from '@/lib/clickdesk-final-owner'
+import { isReconcileAuditTicket } from '@/lib/clickdesk-reconcile-audit-scope'
+import { createBoundedAuditReader } from '@/lib/clickdesk-reconcile-audit-guard'
+
+export const runtime = 'nodejs'
+export const maxDuration = 180
+const reply = (body: unknown, status = 200) => Response.json(body,{status,headers:{'Cache-Control':'no-store'}})
+
+export async function POST(request: Request) {
+  if (!isCxCron(request)) return reply({error:'unauthorized'},401)
+  if (process.env.VERCEL_ENV !== 'production' || process.env.RECONCILE_AUDIT_SAMPLE_ENABLED !== 'true') return reply({error:'disabled'},403)
+  let input: Record<string,unknown>
+  try { input=object(await request.json()) } catch { return reply({error:'invalid_input'},400) }
+  if (Object.keys(input).length!==1 || !isReconcileAuditTicket(input.ticket_id)) return reply({error:'invalid_scope'},400)
+  const id=input.ticket_id
+  const key=process.env.CLICKDESK_API_KEY?.trim(), account=process.env.CLICKDESK_ACCOUNT_ID?.trim()
+  if(!key || !account) return reply({error:'source_unavailable'},503)
+  const admin=productionReadAdmin()
+  const roster=await admin.from('chat_analysts').select('id,name,team_id,active').eq('active',true)
+  if(roster.error) return reply({error:'roster_unavailable'},503)
+  const admission=await admin.rpc('admit_reconcile_audit_sample',{p_ticket:id})
+  if(admission.error || admission.data!==true) return reply({error:'not_admitted'},409)
+  let status='stopped'
+  let result: Record<string,unknown>={reason:'history_read_failed'}
+  try {
+    const deadline=Date.now()+120000
+    const get=createBoundedAuditReader(id,async path=>{
+      const remaining=deadline-Date.now()
+      if(remaining<=0) throw Error('deadline')
+      const response=await fetch('https://api.desk.click.app/api/v1'+path,{
+        method:'GET',redirect:'error',cache:'no-store',
+        headers:{Authorization:'Bearer '+key,'X-Account-Id':account,Accept:'application/json'},
+        signal:AbortSignal.timeout(Math.min(12000,remaining))
+      })
+      if(!response.ok) throw Error('source_http_error')
+      const raw=await response.text()
+      try{return JSON.parse(raw)}catch{return raw}
+    })
+    const evidence=await readTicketHistory(id,get)
+    const people=(roster.data??[]).map(p=>({id:p.id,name:p.name,team_id:p.team_id}))
+    const candidate=finalHumanTicket(id,evidence.messages,evidence.events,evidence.ticket,people,evidence.complete)
+    // Candidate is not proof of closure actor. Do not persist transcripts or customer content.
+    result={history_complete:evidence.complete,message_count:evidence.messages.length,event_count:evidence.events.length,
+      candidate_analyst_id:candidate.analyst_id,candidate_message_id:candidate.message_id,
+      candidate_message_at:candidate.occurred_at,candidate_reason:candidate.reason,
+      rating_timestamp_warning:candidate.rating_timestamp_warning,
+      rating_at:text(object(evidence.ticket.satisfaction).rated_at || object(evidence.ticket.satisfaction).created_at)||null,
+      closure_actor_verified:false,definitively_reconciled:false}
+    status=evidence.complete?'done':'stopped'
+  } catch { /* fail closed; never return upstream response or secrets */ }
+  const saved=await admin.from('reconcile_audit_sample_runs').update({status,result,finished_at:new Date().toISOString()}).eq('ticket_id',id).eq('status','running').select('ticket_id')
+  if(saved.error || saved.data?.length!==1) return reply({error:'settlement_failed'},503)
+  return reply({ticket_id:id,status,result},status==='done'?200:422)
+}
