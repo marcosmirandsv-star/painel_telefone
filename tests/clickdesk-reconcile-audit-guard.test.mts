@@ -32,3 +32,10 @@ test('HTTP 429 stops the ticket reader without a retry',async()=>{
  await assert.rejects(read('/tickets/'+id),/audit_read_blocked/)
  assert.equal(attempts,1)
 })
+test('a single ticket never exceeds the full 24-request reservation',async()=>{
+ let calls=0
+ const read=createBoundedAuditReader(id,async()=>++calls)
+ for(let i=0;i<24;i++)assert.equal(await read('/tickets/'+id),i+1)
+ await assert.rejects(read('/tickets/'+id),/audit_read_blocked/)
+ assert.equal(calls,24)
+})
