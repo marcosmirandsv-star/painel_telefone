@@ -4,8 +4,8 @@ import { finalHumanTicket, object, text, normalize, apprentice } from '@/lib/cli
 import { isReconcileAuditTicket } from '@/lib/clickdesk-reconcile-audit-scope'
 import { createBoundedAuditReader } from '@/lib/clickdesk-reconcile-audit-guard'
 
-import { auditOwnerJourney } from '@/lib/clickdesk-reconcile-journey'
-import { proveAuditClosure } from '@/lib/clickdesk-reconcile-closure'
+import { auditDepartmentJourney, auditOwnerJourney } from '@/lib/clickdesk-reconcile-journey'
+import { matchOfficialRating, proveAuditClosure } from '@/lib/clickdesk-reconcile-closure'
 
 export const runtime = 'nodejs'
 export const maxDuration = 180
@@ -32,11 +32,16 @@ export async function POST(request: Request) {
   const admin=productionReadAdmin()
   const roster=await admin.from('chat_analysts').select('id,name,team_id,active').eq('active',true)
   if(roster.error) return reply({error:'roster_unavailable'},503)
+  const official=await admin.from('clickdesk_official_period_votes')
+    .select('rated_at,original_label,source_owner_key')
+    .eq('period_start','2026-11-01').eq('period_end','2026-11-30').eq('ticket_id',id)
+  if(official.error || !official.data?.length) return reply({error:'official_vote_unavailable'},503)
   const admission=await admin.rpc('admit_reconcile_audit_sample',{p_ticket:id})
   const cutoff=typeof admission.data==='string'?Date.parse(admission.data):NaN
   if(admission.error || !Number.isFinite(cutoff)) return reply({error:'not_admitted'},409)
   let status='stopped'
   let result: Record<string,unknown>={reason:'history_read_failed'}
+  let rateLimited=false
   try {
     const deadline=Math.min(cutoff,Date.now()+120000)
     const abort=new AbortController()
@@ -48,7 +53,7 @@ export async function POST(request: Request) {
         headers:{Authorization:'Bearer '+key,'X-Account-Id':account,Accept:'application/json'},
         signal:AbortSignal.any([abort.signal,AbortSignal.timeout(Math.min(12000,remaining))])
       })
-      if(!response.ok){abort.abort();throw Error(response.status===429?'source_rate_limited':'source_http_error')}
+      if(!response.ok){if(response.status===429)rateLimited=true;abort.abort();throw Error(response.status===429?'source_rate_limited':'source_http_error')}
       const raw=await response.text()
       try{return JSON.parse(raw)}catch{return raw}
     })
@@ -63,10 +68,13 @@ export async function POST(request: Request) {
     const beforeRating=closure.verified?evidence.messages.filter(m=>{const row=object(m);const at=Date.parse(text(row.created_at||row.timestamp));return Number.isFinite(at)&&at>Date.parse(closure.cycleStartedAt)&&at<=Date.parse(closure.closedAt)}):[]
     const candidate=finalHumanTicket(id,beforeRating,evidence.events,evidence.ticket,people,evidence.complete && stable && closure.verified)
     const journey=auditOwnerJourney(evidence.events,closure.verified?closure.closedAt:'',evidence.complete && stable)
+    const departments=auditDepartmentJourney(evidence.events,closure.verified?closure.closedAt:'',evidence.complete && stable)
     const humanMatch=closure.verified && closingPeople.length===1
     const contributionMatchesCloser=humanMatch && candidate.confirmed && candidate.analyst_id===closingPeople[0].id && !!candidate.occurred_at && closure.verified && Date.parse(candidate.occurred_at)<=Date.parse(closure.closedAt)
     // Candidate is not proof of closure actor. Do not persist transcripts or customer content.
-    result={history_complete:evidence.complete && stable,version_verified:stable,message_count:evidence.messages.length,event_count:evidence.events.length,
+    const officialRatingMatches=matchOfficialRating(evidence.ticket.satisfaction,official.data)
+    result={history_complete:evidence.complete && stable && Date.now()<deadline,version_verified:stable,message_count:evidence.messages.length,event_count:evidence.events.length,
+      official_vote_count:official.data.length,official_rating_matches:officialRatingMatches,
       candidate_analyst_id:candidate.analyst_id,candidate_message_id:candidate.message_id,
       candidate_message_at:candidate.occurred_at,candidate_reason:candidate.reason,
       rating_timestamp_warning:candidate.rating_timestamp_warning,
@@ -77,9 +85,13 @@ export async function POST(request: Request) {
       contribution_matches_closer:contributionMatchesCloser,
       distinct_human_contributor:humanMatch && candidate.confirmed && candidate.analyst_id!==closingPeople[0].id,
       transfer_verified:journey.verified && journey.transferCount>0,owner_chain_verified:journey.verified,owner_chain_reason:journey.reason,transfer_count:journey.transferCount,owner_event_ids:journey.eventIds,definitively_reconciled:false}
-    status=evidence.complete && stable?'done':'stopped'
-  } catch(error) { result={reason:error instanceof Error && error.message==='source_rate_limited'?'source_rate_limited':'history_read_failed'} }
-  const saved=await admin.from('reconcile_audit_sample_runs').update({status,result,finished_at:new Date().toISOString()}).eq('ticket_id',id).eq('status','running').select('ticket_id')
-  if(saved.error || saved.data?.length!==1) return reply({error:'settlement_failed'},503)
+    result.department_chain_verified=departments.verified
+    result.department_chain_reason=departments.reason
+    result.department_transition_count=departments.transitionCount
+    result.department_event_ids=departments.eventIds
+    status=evidence.complete && stable && Date.now()<deadline?'done':'stopped'
+  } catch(error) { result={reason:rateLimited || error instanceof Error && error.message==='source_rate_limited'?'source_rate_limited':'history_read_failed'} }
+  const saved=await admin.rpc('finish_reconcile_audit_sample',{p_ticket:id,p_status:status,p_result:result})
+  if(saved.error || saved.data!==true) return reply({error:'settlement_failed'},503)
   return reply({ticket_id:id,status,result},status==='done'?200:422)
 }

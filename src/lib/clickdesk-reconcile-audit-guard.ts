@@ -1,4 +1,4 @@
-import { isReconcileAuditTicket } from './clickdesk-reconcile-audit-scope'
+import { isReconcileAuditTicket } from './clickdesk-reconcile-audit-scope.ts'
 
 export type AuditAdmission = { ticketId: string; expiresAt: string; enabled: boolean }
 export function validateAuditAdmission(input: AuditAdmission, now: number): boolean {

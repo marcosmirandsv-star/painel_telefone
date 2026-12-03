@@ -4,6 +4,12 @@ const norm=(x:unknown)=>typeof x==='string'?x.normalize('NFKC').trim().replace(/
 const at=(x:unknown)=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]\d{2}:\d{2})$/.test(x)?Date.parse(x):NaN
 const closed=(x:unknown)=>['closed','resolved','solved','fechado','resolvido'].includes(norm(x))
 const known=(x:unknown)=>closed(x)||['open','opened','aberto','pending','pendente','waiting','aguardando','new','novo','in_progress','em atendimento'].includes(norm(x))
+export function matchOfficialRating(satisfaction:unknown,votes:readonly {rated_at:string;original_label:string}[]):boolean {
+ if(votes.length!==1)return false
+ const source=obj(satisfaction),rated=at(source.rated_at??source.created_at),official=at(votes[0].rated_at)
+ const label=norm(source.label)
+ return Number.isFinite(rated)&&rated===official&&(!label||label===norm(votes[0].original_label))
+}
 export function proveAuditClosure(ticket:unknown,events:unknown,complete:boolean){
  const fail=(reason:string)=>({verified:false as const,kind:'inconclusive' as const,reason})
  const t=obj(ticket),s=obj(t.satisfaction),end=at(t.closed_at),rated=at(s.rated_at)

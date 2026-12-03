@@ -25,3 +25,10 @@ test('request cap and source failure stop further reads',async()=>{
  await assert.rejects(failed('/tickets/'+id))
  await assert.rejects(failed('/tickets/'+id),/audit_read_blocked/)
 })
+test('HTTP 429 stops the ticket reader without a retry',async()=>{
+ let attempts=0
+ const read=createBoundedAuditReader(id,async()=>{attempts++;throw Error('source_rate_limited')})
+ await assert.rejects(read('/tickets/'+id),/source_rate_limited/)
+ await assert.rejects(read('/tickets/'+id),/audit_read_blocked/)
+ assert.equal(attempts,1)
+})

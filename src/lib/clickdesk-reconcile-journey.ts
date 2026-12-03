@@ -21,3 +21,18 @@ export function auditOwnerJourney(events:unknown[],closedAt:string,complete:bool
  }
  return {verified:true,reason:'consistent_owner_chain',transferCount,eventIds:before.map(e=>e.id)}
 }
+export function auditDepartmentJourney(events:unknown[],closedAt:string,complete:boolean){
+ const fail=(reason:string)=>({verified:false,reason,transitionCount:0,eventIds:[] as string[]})
+ const end=Date.parse(closedAt)
+ if(!complete||!Number.isFinite(end))return fail('history_unverified')
+ const rows=events.map(obj).filter(e=>e.field==='department').map(e=>({
+  id:typeof e.id==='string'||typeof e.id==='number'?String(e.id):'',
+  at:Date.parse(String(e.created_at??e.timestamp??'')),
+  from:name('old' in e?e.old:e.from),to:name('new' in e?e.new:e.to)
+ })).filter(e=>e.at<=end||!Number.isFinite(e.at))
+ if(!rows.length)return fail('department_history_missing')
+ if(rows.some(e=>!e.id||!Number.isFinite(e.at)||e.from===undefined||!e.to))return fail('department_event_unverified')
+ rows.sort((a,b)=>a.at-b.at)
+ if(new Set(rows.map(e=>e.id)).size!==rows.length||rows.some((e,i)=>i>0&&(e.at===rows[i-1].at||e.from!==rows[i-1].to)))return fail('department_chain_ambiguous')
+ return {verified:true,reason:'consistent_department_chain',transitionCount:rows.filter(e=>!!e.from&&e.from!==e.to).length,eventIds:rows.map(e=>e.id)}
+}
