@@ -60,7 +60,7 @@ export async function POST(request: Request) {
     const people=(roster.data??[]).map(p=>({id:text(p.id),name:text(p.name),team_id:text(p.team_id)}))
     const closure=proveAuditClosure(evidence.ticket,evidence.events,evidence.complete && stable)
     const closingPeople=closure.verified && closure.kind==='human_candidate'?people.filter(p=>normalize(p.name)===normalize(closure.actorName)&&!apprentice(p.name)):[]
-    const beforeRating=closure.verified?evidence.messages.filter(m=>{const row=object(m);const at=Date.parse(text(row.created_at||row.timestamp));return Number.isFinite(at)&&at<Date.parse(closure.ratedAt)}):[]
+    const beforeRating=closure.verified?evidence.messages.filter(m=>{const row=object(m);const at=Date.parse(text(row.created_at||row.timestamp));return Number.isFinite(at)&&at>Date.parse(closure.cycleStartedAt)&&at<=Date.parse(closure.closedAt)}):[]
     const candidate=finalHumanTicket(id,beforeRating,evidence.events,evidence.ticket,people,evidence.complete && stable && closure.verified)
     const journey=auditOwnerJourney(evidence.events,closure.verified?closure.closedAt:'',evidence.complete && stable)
     const humanMatch=closure.verified && closingPeople.length===1
@@ -72,7 +72,7 @@ export async function POST(request: Request) {
       rating_timestamp_warning:candidate.rating_timestamp_warning,
       rating_at:text(object(evidence.ticket.satisfaction).rated_at || object(evidence.ticket.satisfaction).created_at)||null,
       closure_actor_verified:humanMatch || (closure.verified && closure.kind==='ai'),closure_kind:humanMatch?'human':closure.verified && closure.kind==='ai'?'ai':'inconclusive',closure_reason:closure.reason,
-      closure_event_id:closure.verified?closure.eventId:null,closure_at:closure.verified?closure.closedAt:null,
+      cycle_started_at:closure.verified?closure.cycleStartedAt:null,reopening_count:closure.verified?closure.reopeningCount:null,closure_event_id:closure.verified?closure.eventId:null,closure_at:closure.verified?closure.closedAt:null,
       closing_analyst_id:humanMatch?closingPeople[0].id:null,
       contribution_matches_closer:contributionMatchesCloser,
       distinct_human_contributor:humanMatch && candidate.confirmed && candidate.analyst_id!==closingPeople[0].id,
