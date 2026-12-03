@@ -4,6 +4,7 @@ import { finalHumanTicket, object, text, normalize, apprentice } from '@/lib/cli
 import { isReconcileAuditTicket } from '@/lib/clickdesk-reconcile-audit-scope'
 import { createBoundedAuditReader } from '@/lib/clickdesk-reconcile-audit-guard'
 
+import { auditOwnerJourney } from '@/lib/clickdesk-reconcile-journey'
 import { proveAuditClosure } from '@/lib/clickdesk-reconcile-closure'
 
 export const runtime = 'nodejs'
@@ -61,6 +62,7 @@ export async function POST(request: Request) {
     const closingPeople=closure.verified && closure.kind==='human_candidate'?people.filter(p=>normalize(p.name)===normalize(closure.actorName)&&!apprentice(p.name)):[]
     const beforeRating=closure.verified?evidence.messages.filter(m=>{const row=object(m);const at=Date.parse(text(row.created_at||row.timestamp));return Number.isFinite(at)&&at<Date.parse(closure.ratedAt)}):[]
     const candidate=finalHumanTicket(id,beforeRating,evidence.events,evidence.ticket,people,evidence.complete && stable && closure.verified)
+    const journey=auditOwnerJourney(evidence.events,closure.verified?closure.closedAt:'',evidence.complete && stable)
     const humanMatch=closure.verified && closingPeople.length===1
     const contributionMatchesCloser=humanMatch && candidate.confirmed && candidate.analyst_id===closingPeople[0].id && !!candidate.occurred_at && closure.verified && Date.parse(candidate.occurred_at)<=Date.parse(closure.closedAt)
     // Candidate is not proof of closure actor. Do not persist transcripts or customer content.
@@ -74,7 +76,7 @@ export async function POST(request: Request) {
       closing_analyst_id:humanMatch?closingPeople[0].id:null,
       contribution_matches_closer:contributionMatchesCloser,
       distinct_human_contributor:humanMatch && candidate.confirmed && candidate.analyst_id!==closingPeople[0].id,
-      transfer_verified:false,definitively_reconciled:false}
+      transfer_verified:journey.verified && journey.transferCount>0,owner_chain_verified:journey.verified,owner_chain_reason:journey.reason,transfer_count:journey.transferCount,owner_event_ids:journey.eventIds,definitively_reconciled:false}
     status=evidence.complete && stable?'done':'stopped'
   } catch(error) { result={reason:error instanceof Error && error.message==='source_rate_limited'?'source_rate_limited':'history_read_failed'} }
   const saved=await admin.from('reconcile_audit_sample_runs').update({status,result,finished_at:new Date().toISOString()}).eq('ticket_id',id).eq('status','running').select('ticket_id')
