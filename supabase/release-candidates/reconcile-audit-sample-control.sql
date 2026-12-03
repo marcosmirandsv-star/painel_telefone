@@ -47,14 +47,16 @@ begin
  perform pg_advisory_xact_lock(hashtext('reconcile-audit-sample-20261203'));
  if p_status is null or p_status not in ('done','stopped') or p_result is null or jsonb_typeof(p_result)<>'object' then return false; end if;
  update public.reconcile_audit_sample_runs
- set status=p_status, result=p_result,finished_at=clock_timestamp()
+ set status=case when deadline_at<=clock_timestamp() then 'stopped' else p_status end,
+ result=case when deadline_at<=clock_timestamp() and p_result->>'reason' is distinct from 'source_rate_limited' then jsonb_build_object('reason','execution_expired') else p_result end,
+ finished_at=clock_timestamp()
  where ticket_id=p_ticket and status='running';
  get diagnostics changed=row_count;
  if changed<>1 then return false; end if;
  if p_result->>'reason'='source_rate_limited' then
    update public.reconcile_audit_sample_control set enabled=false where singleton;
  end if;
- return true;
-end $$;
+ return exists(select 1 from public.reconcile_audit_sample_runs where ticket_id=p_ticket and status=p_status and result=p_result);
+end $;
 revoke all on function public.finish_reconcile_audit_sample(text,text,jsonb) from public,anon,authenticated;
 grant execute on function public.finish_reconcile_audit_sample(text,text,jsonb) to service_role;
