@@ -56,7 +56,7 @@ begin
  if p_result->>'reason'='source_rate_limited' then
    update public.reconcile_audit_sample_control set enabled=false where singleton;
  end if;
- return exists(select 1 from public.reconcile_audit_sample_runs where ticket_id=p_ticket and status=p_status and result=p_result);
-end $;
+ return exists(select 1 from public.reconcile_audit_sample_runs where ticket_id=p_ticket and status=p_status and result=p_result and deadline_at>clock_timestamp());
+end $$;
 revoke all on function public.finish_reconcile_audit_sample(text,text,jsonb) from public,anon,authenticated;
 grant execute on function public.finish_reconcile_audit_sample(text,text,jsonb) to service_role;
