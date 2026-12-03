@@ -183,7 +183,7 @@ export async function POST(request:Request){
   const l=record(ledger.data),r=record(rating.data),p=record(person.data)
   const matches=!ledger.error&&!rating.error&&!person.error&&!pending.error&&!pending.data&&!existing.error&&!existing.data&&p.active===true&&p.name===spec.name&&p.team_id===work.team_id&&l.analyst_id===work.analyst_id&&l.team_id===work.team_id&&l.occurred_date===work.occurred_date&&l.satisfaction_label===spec.label&&work.satisfaction_label===spec.label&&l.last_public_message_id===spec.lastMessage&&l.rating_timestamp_warning===false&&r.analyst_id===work.analyst_id&&r.source_hash===spec.hash&&Date.parse(String(r.rated_at))===Date.parse(spec.ratedAt)
   const exactMatches=!verifiedExact||(String(l.last_public_message_id)===verifiedExact.lastMessageId&&Date.parse(String(l.last_public_at))===Date.parse(verifiedExact.lastMessageAt)&&l.evidence_version===verifiedLedgerVersion&&r.source_hash===verifiedExact.ratingHash&&r.original_label===verifiedExact.originalLabel&&r.sentiment===verifiedExact.sentiment)
-  return {analystName:spec.name,ratedAt:spec.ratedAt,area:typeof l.area==='string'?l.area:null,ledgerMatches:matches&&exactMatches,...(verifiedExact?{exact:verifiedExact}:{})}
+  return {analystName:spec.name,ratedAt:spec.ratedAt,area:typeof l.area==='string'?l.area:null,ratingLabel:r.original_label==='Neutro'?'neutral' as const:spec.label,ledgerMatches:matches&&exactMatches,...(verifiedExact?{exact:verifiedExact}:{})}
  }
  const store:Store={
   async claim(ticketId){
