@@ -6,6 +6,9 @@ export const runtime='nodejs'
 export const maxDuration=300
 export const dynamic='force-dynamic'
 const SCOPE={
+ "1082449": {"name":"João Pedro Vianey","ratedAt":"2026-11-03T12:48:00.000Z","hash":"547c4124df4c459a2a72abf177a52dff499d823cb9ace71ea3a3b680220eeb35","lastMessage":"3822304","label":"negative"},
+ "1082894": {"name":"Miguel Augusto","ratedAt":"2026-11-03T15:13:00.000Z","hash":"2d831a5cda2365dae321dcbab4c1c8b7ca820e4cdc332964d4e78c2f1d7785b5","lastMessage":"3833377","label":"negative"},
+ "1082926": {"name":"Thiago Reis","ratedAt":"2026-11-03T19:56:00.000Z","hash":"bdcd0a5cd971ae4f9f10710b529b3b550c3bc81e8fd8bf75185f8ec566e03d78","lastMessage":"3850940","label":"negative"},
  "1083324": {
   "name": "Thiago Reis",
   "ratedAt": "2026-11-04T13:17:00.000Z",
@@ -158,6 +161,7 @@ const EXACT_PILOT:Record<string,{cutoff:string;closedAt:string}>={
  '1098046':{cutoff:'2026-11-18T21:01:56.000Z',closedAt:'2026-11-18T21:01:30.000Z'}
 }
 type Allowed=keyof typeof SCOPE
+const REPROCESS_SIX=new Set(['1082449','1082894','1082926','1086522','1093401','1094762'])
 const json=(body:unknown,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}})
 export async function POST(request:Request){
  if(!isCxCron(request))return json({error:'unauthorized'},401)
@@ -179,7 +183,7 @@ export async function POST(request:Request){
   const l=record(ledger.data),r=record(rating.data),p=record(person.data)
   const matches=!ledger.error&&!rating.error&&!person.error&&!pending.error&&!pending.data&&!existing.error&&!existing.data&&p.active===true&&p.name===spec.name&&p.team_id===work.team_id&&l.analyst_id===work.analyst_id&&l.team_id===work.team_id&&l.occurred_date===work.occurred_date&&l.satisfaction_label===spec.label&&work.satisfaction_label===spec.label&&l.last_public_message_id===spec.lastMessage&&l.rating_timestamp_warning===false&&r.analyst_id===work.analyst_id&&r.source_hash===spec.hash&&Date.parse(String(r.rated_at))===Date.parse(spec.ratedAt)
   const exactMatches=!verifiedExact||(String(l.last_public_message_id)===verifiedExact.lastMessageId&&Date.parse(String(l.last_public_at))===Date.parse(verifiedExact.lastMessageAt)&&l.evidence_version===verifiedLedgerVersion&&r.source_hash===verifiedExact.ratingHash&&r.original_label===verifiedExact.originalLabel&&r.sentiment===verifiedExact.sentiment)
-  return {analystName:spec.name,ratedAt:spec.ratedAt,area:typeof l.area==='string'?l.area:null,ledgerMatches:matches&&exactMatches,...(verifiedExact?{exact:verifiedExact}:{})}
+  return {analystName:spec.name,ratedAt:spec.ratedAt,area:typeof l.area==='string'?l.area:null,ratingLabel:r.original_label==='Neutro'?'neutral' as const:spec.label,ledgerMatches:matches&&exactMatches,...(verifiedExact?{exact:verifiedExact}:{})}
  }
  const store:Store={
   async claim(ticketId){
@@ -210,7 +214,7 @@ export async function POST(request:Request){
    if(target&&(!verifiedExact||!verifiedLedgerVersion))return null
    const claimed=target&&verifiedExact&&verifiedLedgerVersion
     ?await admin.rpc(id==='1088556'||id==='1096509'?'claim_vision360_exact_pilot_20261202':'claim_vision360_exact_batch_20261202',{p_ticket:id,p_rating_hash:SCOPE[id].hash,p_exact_rated_at:verifiedExact.cutoff,p_closed_at:verifiedExact.closedAt,p_last_message_id:verifiedExact.lastMessageId,p_last_public_at:verifiedExact.lastMessageAt,p_ledger_version:verifiedLedgerVersion})
-    :await admin.rpc('claim_vision360_batch20_work',{p_ticket:id,p_rating_hash:SCOPE[id].hash})
+    :await admin.rpc(REPROCESS_SIX.has(id)?'claim_vision360_reprocess_six_20261203':'claim_vision360_batch20_work',{p_ticket:id,p_rating_hash:SCOPE[id].hash})
    if(claimed.error)throw Error('claim_unavailable')
    if(!Array.isArray(claimed.data)||claimed.data.length!==1)return null
    return claimed.data[0] as Work
@@ -219,7 +223,7 @@ export async function POST(request:Request){
    if(!(await context(work)).ledgerMatches)return false
    const lease=await admin.from('clickdesk_360_work_queue').select('ticket_id').eq('ticket_id',id).eq('status','processing').eq('lease_token',work.lease_token).gt('lease_until',new Date().toISOString()).maybeSingle()
    if(lease.error||!lease.data)return false
-   const result=await admin.rpc('finish_clickdesk_360_activation',{p_ticket:id,p_lease:work.lease_token,p_analysis:analysis,p_model:model,p_hash:hash,p_characters:characters,p_rating_hash:SCOPE[id].hash})
+   const result=await admin.rpc(REPROCESS_SIX.has(id)?'finish_vision360_reprocess_six_20261203':'finish_clickdesk_360_activation',{p_ticket:id,p_lease:work.lease_token,p_analysis:analysis,p_model:model,p_hash:hash,p_characters:characters,p_rating_hash:SCOPE[id].hash})
    return !result.error&&result.data===true
   },
   async fail(work,code){
