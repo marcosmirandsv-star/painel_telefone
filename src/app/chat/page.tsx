@@ -5677,12 +5677,6 @@ function ChatModuleDashboard({
             100,
         )
       : null
-  const chat2OperationRecentDailyPoints = chat2OperationCoveredDays
-    .slice(-14)
-    .map((item) => ({
-      label: item.date.slice(8, 10),
-      value: Number(item.attendances),
-    }))
   const chat2WeekdayLabels = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb']
   const chat2OperationWeekdayStats = chat2OperationDaysWithVolume.reduce<
     Record<number, { total: number; days: number }>
@@ -5703,8 +5697,6 @@ function ChatModuleDashboard({
           Math.max(chat2OperationWeekdayStats[weekday].days, 1),
       ),
     }))
-  const chat2OperationPeakWeekday =
-    [...chat2OperationWeekdayPoints].sort((a, b) => b.value - a.value)[0] ?? null
   const clickDeskPreviousPeriodMatches = (!chatRangeEnabled || chatTimeMode==='month') && clickDeskPreviousMetrics?.period?.start === chat2PreviousPeriod.start && clickDeskPreviousMetrics?.period?.end === chat2PreviousPeriod.end
   const chat2PreviousAccumulated = clickDeskPreviousPeriodMatches ? clickDeskPreviousMetrics?.performance_accumulated ?? null : null
   const chat2HasPreviousComparison = clickDeskPreviousPeriodMatches && (clickDeskPreviousMetrics?.by_analyst?.length ?? 0) > 0
