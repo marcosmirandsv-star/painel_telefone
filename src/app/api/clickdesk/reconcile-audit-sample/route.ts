@@ -21,34 +21,40 @@ export async function POST(request: Request) {
   const roster=await admin.from('chat_analysts').select('id,name,team_id,active').eq('active',true)
   if(roster.error) return reply({error:'roster_unavailable'},503)
   const admission=await admin.rpc('admit_reconcile_audit_sample',{p_ticket:id})
-  if(admission.error || admission.data!==true) return reply({error:'not_admitted'},409)
+  const cutoff=typeof admission.data==='string'?Date.parse(admission.data):NaN
+  if(admission.error || !Number.isFinite(cutoff)) return reply({error:'not_admitted'},409)
   let status='stopped'
   let result: Record<string,unknown>={reason:'history_read_failed'}
   try {
-    const deadline=Date.now()+120000
+    const deadline=Math.min(cutoff,Date.now()+120000)
+    const abort=new AbortController()
     const get=createBoundedAuditReader(id,async path=>{
       const remaining=deadline-Date.now()
       if(remaining<=0) throw Error('deadline')
       const response=await fetch('https://api.desk.click.app/api/v1'+path,{
         method:'GET',redirect:'error',cache:'no-store',
         headers:{Authorization:'Bearer '+key,'X-Account-Id':account,Accept:'application/json'},
-        signal:AbortSignal.timeout(Math.min(12000,remaining))
+        signal:AbortSignal.any([abort.signal,AbortSignal.timeout(Math.min(12000,remaining))])
       })
       if(!response.ok) throw Error('source_http_error')
       const raw=await response.text()
       try{return JSON.parse(raw)}catch{return raw}
     })
-    const evidence=await readTicketHistory(id,get)
+    const evidence=await readTicketHistory(id,get).catch(error=>{abort.abort();throw error})
+    const latestRaw=object(await get('/tickets/'+id))
+    const latest=object(latestRaw.ticket||latestRaw.data||latestRaw)
+    const version=Date.parse(text(evidence.ticket.updated_at))
+    const stable=text(latest.id)===id && Number.isFinite(version) && version===Date.parse(text(latest.updated_at)) && Date.now()<deadline
     const people=(roster.data??[]).map(p=>({id:p.id,name:p.name,team_id:p.team_id}))
-    const candidate=finalHumanTicket(id,evidence.messages,evidence.events,evidence.ticket,people,evidence.complete)
+    const candidate=finalHumanTicket(id,evidence.messages,evidence.events,evidence.ticket,people,evidence.complete && stable)
     // Candidate is not proof of closure actor. Do not persist transcripts or customer content.
-    result={history_complete:evidence.complete,message_count:evidence.messages.length,event_count:evidence.events.length,
+    result={history_complete:evidence.complete && stable,version_verified:stable,message_count:evidence.messages.length,event_count:evidence.events.length,
       candidate_analyst_id:candidate.analyst_id,candidate_message_id:candidate.message_id,
       candidate_message_at:candidate.occurred_at,candidate_reason:candidate.reason,
       rating_timestamp_warning:candidate.rating_timestamp_warning,
       rating_at:text(object(evidence.ticket.satisfaction).rated_at || object(evidence.ticket.satisfaction).created_at)||null,
       closure_actor_verified:false,definitively_reconciled:false}
-    status=evidence.complete?'done':'stopped'
+    status=evidence.complete && stable?'done':'stopped'
   } catch { /* fail closed; never return upstream response or secrets */ }
   const saved=await admin.from('reconcile_audit_sample_runs').update({status,result,finished_at:new Date().toISOString()}).eq('ticket_id',id).eq('status','running').select('ticket_id')
   if(saved.error || saved.data?.length!==1) return reply({error:'settlement_failed'},503)
