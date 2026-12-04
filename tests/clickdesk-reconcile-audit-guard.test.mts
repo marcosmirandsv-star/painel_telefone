@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { RECONCILE_AUDIT_IDS } from '../src/lib/clickdesk-reconcile-audit-scope.ts'
 import { validateAuditAdmission, auditReadPath, createBoundedAuditReader } from '../src/lib/clickdesk-reconcile-audit-guard.ts'
 const id = RECONCILE_AUDIT_IDS[0]
-test('exactly fifteen distinct authorized IDs',()=>{assert.equal(RECONCILE_AUDIT_IDS.length,15);assert.equal(new Set(RECONCILE_AUDIT_IDS).size,15)})
+test('pilot admits only 1081635',()=>{assert.deepEqual(RECONCILE_AUDIT_IDS,['1081635'])})
 test('admission fails closed',()=>{
  const input={ticketId:id,enabled:true,expiresAt:'2026-12-04T03:00:00Z'}
  const now=Date.parse('2026-12-04T02:00:00Z')
