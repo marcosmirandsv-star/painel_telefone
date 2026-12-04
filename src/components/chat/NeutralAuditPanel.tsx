@@ -1,6 +1,6 @@
 'use client'
 
-import {useEffect,useMemo,useState} from 'react'
+import {useEffect,useMemo,useRef,useState} from 'react'
 import {supabase} from '@/lib/supabase'
 
 type Case = {
@@ -34,6 +34,8 @@ export default function NeutralAuditPanel({
  const [error,setError]=useState('')
  const [loading,setLoading]=useState(true)
  const [refresh,setRefresh]=useState(0)
+ const periodKey=`${start}|${end}|${teamId||''}`
+ const lastPeriod=useRef(periodKey)
  const [search,setSearch]=useState('')
  const [filter,setFilter]=useState<'all'|'pending'|'verified'>('all')
  const [page,setPage]=useState(0)
@@ -89,7 +91,10 @@ export default function NeutralAuditPanel({
  useEffect(()=>{
   let active=true
   const controller=new AbortController()
-  setData(null);setError('');setLoading(true);setPage(0);setOpenTranscript(null);setTranscript('');setTranscriptError('')
+  if(lastPeriod.current!==periodKey){
+   lastPeriod.current=periodKey;setData(null);setPage(0);setOpenTranscript(null);setTranscript('');setTranscriptError('');setDecisionSuccess('')
+  }
+  setError('');setLoading(true)
   void(async()=>{
    try {
     const {data:{session}}=await supabase.auth.getSession()
@@ -110,7 +115,7 @@ export default function NeutralAuditPanel({
    }
   })()
   return()=>{active=false;controller.abort()}
- },[start,end,teamId,refresh])
+ },[start,end,teamId,refresh,periodKey])
  const items=useMemo(()=>(data?.items??[]).filter(item=>{
   if(filter==='pending'&&item.status==='verified')return false
   if(filter==='verified'&&item.status!=='verified')return false
@@ -247,6 +252,7 @@ export default function NeutralAuditPanel({
        <p className="mt-1 text-xs text-slate-300">{item.management_reviewer||'Gestão'}{item.management_reviewed_at?' · '+new Date(item.management_reviewed_at).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'}):''}{item.management_history_count&&item.management_history_count>1?' · '+item.management_history_count+' decisões no histórico':''}</p>
        {item.management_reason&&<p className="mt-2 text-sm leading-6 text-slate-200">Justificativa: {item.management_reason}</p>}
       </div>}
+      {decisionSuccess&&decisionSuccess.includes(`#${item.ticket_number} `)&&<p role="status" className="rounded-lg border border-teal-300/25 bg-teal-300/10 p-3 text-sm text-teal-100">{decisionSuccess}</p>}
       <div className="rounded-lg border border-cyan-300/20 bg-cyan-300/5 p-3">
        <strong className="text-slate-100">Resumo para a decisão</strong>
        <p className="mt-1 leading-6 text-slate-300">{item.explanation}</p>
