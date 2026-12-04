@@ -3,14 +3,14 @@ import {ApiError,authorizeClickDeskSessionClient,handle,json} from '@/lib/chat-i
 import {getServerSupabaseConfig} from '@/lib/runtime-environment'
 export const runtime='nodejs'
 async function officialGET(request:Request){return handle(async()=>{
- if(!isChatProductionEnabled())throw new ApiError(404,'Revisão disponível somente em homologação.')
+ if(!isChatProductionEnabled())throw new ApiError(404,'Revis�o dispon�vel somente em homologa��o.')
  const access=await authorizeClickDeskSessionClient(request),params=new URL(request.url).searchParams
  const start=params.get('start')||'',end=params.get('end')||'',requested=params.get('analyst_id'),team=params.get('team_id')
- if(!/^20\d{2}-\d{2}-\d{2}$/.test(start)||!/^20\d{2}-\d{2}-\d{2}$/.test(end)||!Number.isFinite(Date.parse(start))||!Number.isFinite(Date.parse(end))||end<start||(Date.parse(end)-Date.parse(start))/86400000>93)throw new ApiError(400,'Período inválido.')
+ if(!/^20\d{2}-\d{2}-\d{2}$/.test(start)||!/^20\d{2}-\d{2}-\d{2}$/.test(end)||!Number.isFinite(Date.parse(start))||!Number.isFinite(Date.parse(end))||end<start||(Date.parse(end)-Date.parse(start))/86400000>93)throw new ApiError(400,'Per�odo inv�lido.')
  const uuid=/^[a-f0-9-]{36}$/i
- if(requested&&!uuid.test(requested)||team&&!uuid.test(team))throw new ApiError(400,'Filtro inválido.')
- if(!access.isManagement&&requested&&requested!==access.chatAnalystId)throw new ApiError(403,'Consulta restrita aos próprios tickets.')
- if(!access.isManagement&&!access.chatAnalystId)throw new ApiError(403,'Perfil sem vínculo individual.')
+ if(requested&&!uuid.test(requested)||team&&!uuid.test(team))throw new ApiError(400,'Filtro inv�lido.')
+ if(!access.isManagement&&requested&&requested!==access.chatAnalystId)throw new ApiError(403,'Consulta restrita aos pr�prios tickets.')
+ if(!access.isManagement&&!access.chatAnalystId)throw new ApiError(403,'Perfil sem v�nculo individual.')
  const analyst=access.isManagement?requested:access.chatAnalystId
  const patternStart=new Date(Date.parse(end+'T12:00:00Z')-13*86400000).toISOString().slice(0,10)
  const rows:Record<string,unknown>[]=[]
@@ -19,22 +19,22 @@ async function officialGET(request:Request){return handle(async()=>{
   if(analyst)query=query.eq('analyst_id',analyst)
   if(access.isManagement&&team)query=query.eq('team_id',team)
   const result=await query.range(offset,offset+499)
-  if(result.error)throw new ApiError(503,'Não foi possível consultar os neutros.')
+  if(result.error)throw new ApiError(503,'N�o foi poss�vel consultar os neutros.')
   rows.push(...(result.data??[]))
   if((result.data?.length??0)<500)break
-  if(offset===9500)throw new ApiError(503,'Consulta excedeu a paginação segura.')
+  if(offset===9500)throw new ApiError(503,'Consulta excedeu a pagina��o segura.')
  }
  for(let offset=0;offset<rows.length;offset+=500){
   const batch=rows.slice(offset,offset+500)
-  const reviews=await access.admin.from('clickdesk_neutral_reviews').select('ticket_id,cause,status,attempts,analysis,exclusion_eligible,source_hash,reviewed_at,error_code').in('ticket_id',batch.map(row=>String(row.ticket_id)))
-  if(reviews.error)throw new ApiError(503,'Revisões dos neutros indisponíveis.')
+  const reviews=await access.admin.from('clickdesk_neutral_reviews').select('ticket_id,cause,status,attempts,analysis,exclusion_eligible,source_hash,transcript_hash,lease_token,reviewed_at,error_code').in('ticket_id',batch.map(row=>String(row.ticket_id)))
+  if(reviews.error)throw new ApiError(503,'Revis�es dos neutros indispon�veis.')
   for(const row of batch)row.review=(reviews.data??[]).find(review=>review.ticket_id===row.ticket_id)??null
  }
  const [people,teams]=await Promise.all([
   access.admin.from('chat_analysts').select('id,name,team_id'),
   access.admin.from('chat_teams').select('id,name'),
  ])
- if(people.error||teams.error)throw new ApiError(503,'Cadastros do Chat indisponíveis.')
+ if(people.error||teams.error)throw new ApiError(503,'Cadastros do Chat indispon�veis.')
  const names=new Map((people.data??[]).map(person=>[person.id,person.name]))
  const teamNames=new Map((teams.data??[]).map(team=>[team.id,team.name]))
  const ownersTeam=new Map((people.data??[]).map(person=>[person.id,person.team_id]))
@@ -44,12 +44,13 @@ async function officialGET(request:Request){return handle(async()=>{
   const analysis=(review.analysis&&typeof review.analysis==='object'?review.analysis:{}) as Record<string,unknown>
   const fresh=review.source_hash===row.source_hash
   const verified=fresh&&review.status==='verified'
-  return {ticket_id:row.ticket_id,ticket_number:row.ticket_number,analyst_id:row.analyst_id,analyst_name:names.get(String(row.analyst_id))??'Analista',team_name:teamNames.get(ownersTeam.get(String(row.analyst_id))??'')??'Equipe não identificada',date:String(row.occurred_date),source_hash:row.source_hash,
+  return {ticket_id:row.ticket_id,ticket_number:row.ticket_number,analyst_id:row.analyst_id,analyst_name:names.get(String(row.analyst_id))??'Analista',team_name:teamNames.get(ownersTeam.get(String(row.analyst_id))??'')??'Equipe n�o identificada',date:String(row.occurred_date),source_hash:row.source_hash,
    cause:verified?review.cause:'inconclusive',status:fresh?review.status:'pending',
    excluded:verified&&review.exclusion_eligible===true,
-   explanation:fresh&&typeof analysis.explanation==='string'?analysis.explanation:'Aguardando revisão da conversa.',
+   explanation:fresh&&typeof analysis.explanation==='string'?analysis.explanation:'Aguardando revis�o da conversa.',
    gaps:fresh&&Array.isArray(analysis.gaps)?analysis.gaps:[],cx_observations:fresh&&analysis.cx_observations&&typeof analysis.cx_observations==='object'?analysis.cx_observations:null,
-   can_decide:access.isManagement&&fresh&&Boolean(review.analysis)&&((review.status==='needs_review')||(review.status==='verified'&&['system','other_external'].includes(String(review.cause))&&review.exclusion_eligible!==true)),
+   can_decide:access.isManagement&&(!nested||(fresh&&['pending','needs_review','verified','technical_failure'].includes(String(review.status))&&review.lease_token==null)),
+   can_exclude:access.isManagement&&fresh&&Boolean(review.analysis)&&Boolean(review.transcript_hash)&&['needs_review','verified'].includes(String(review.status)),
    management_decision:fresh?analysis.management_decision:null,
    evidence:fresh&&Array.isArray(analysis.evidence_quotes)?analysis.evidence_quotes:[],
    pattern:fresh&&analysis.pattern_supported===true?String(analysis.pattern):'none',reviewed_at:fresh?review.reviewed_at:null}
@@ -61,17 +62,17 @@ async function officialGET(request:Request){return handle(async()=>{
  const alerts:Array<{kind:string;message:string;tickets:unknown[]}>=[]
  if(access.isManagement){
   const corrections=await access.admin.rpc('get_clickdesk_event_correction_summary')
-  // A indisponibilidade de uma conferência auxiliar não deve ocultar os votos oficiais.
-  if(corrections.error)alerts.push({kind:'source_check_unavailable',message:'A conferência auxiliar de movimentações está indisponível. Os tickets oficiais permanecem visíveis; confira a fonte antes de finalizar os pareceres.',tickets:[]})
-  else if(Number(corrections.data?.historical_changes)>0)alerts.push({kind:'historical_change',message:corrections.data.historical_changes+' movimentação(ões) posteriores foram registradas na base nos últimos 14 dias. Os dias publicados foram preservados e precisam de conferência.',tickets:[]})
+  // A indisponibilidade de uma confer�ncia auxiliar n�o deve ocultar os votos oficiais.
+  if(corrections.error)alerts.push({kind:'source_check_unavailable',message:'A confer�ncia auxiliar de movimenta��es est� indispon�vel. Os tickets oficiais permanecem vis�veis; confira a fonte antes de finalizar os pareceres.',tickets:[]})
+  else if(Number(corrections.data?.historical_changes)>0)alerts.push({kind:'historical_change',message:corrections.data.historical_changes+' movimenta��o(�es) posteriores foram registradas na base nos �ltimos 14 dias. Os dias publicados foram preservados e precisam de confer�ncia.',tickets:[]})
 
-  if(inconclusive.length>=5||(completed.length>=5&&inconclusive.length/completed.length>=.2))alerts.push({kind:'inconclusive_volume',message:`${inconclusive.length} de ${completed.length} análises concluídas precisam de revisão da causa.`,tickets:inconclusive.map(row=>row.ticket_number)})
+  if(inconclusive.length>=5||(completed.length>=5&&inconclusive.length/completed.length>=.2))alerts.push({kind:'inconclusive_volume',message:`${inconclusive.length} de ${completed.length} an�lises conclu�das precisam de revis�o da causa.`,tickets:inconclusive.map(row=>row.ticket_number)})
   const groups=new Map<string,typeof mapped>()
   for(const row of mapped.filter(row=>row.date>=patternStart&&row.status==='needs_review'&&row.pattern!=='none')){const key=row.analyst_id+'|'+row.pattern;groups.set(key,[...(groups.get(key)??[]),row])}
-  for(const group of groups.values())if(group.length>=3)alerts.push({kind:'possible_human_pattern',message:`${group[0].analyst_name}: ${group.length} casos inconclusivos com um sinal semelhante nos últimos 14 dias. É uma pista para investigar, não falha comprovada.`,tickets:group.map(row=>row.ticket_number)})
-  if(technical)alerts.push({kind:'source_or_service_failure',message:`${technical} conversa(s) aguardam recuperação ou nova tentativa técnica. Não são conclusões sobre atendimento.`,tickets:selected.filter(row=>row.status==='technical_failure').map(row=>row.ticket_number)})
+  for(const group of groups.values())if(group.length>=3)alerts.push({kind:'possible_human_pattern',message:`${group[0].analyst_name}: ${group.length} casos inconclusivos com um sinal semelhante nos �ltimos 14 dias. � uma pista para investigar, n�o falha comprovada.`,tickets:group.map(row=>row.ticket_number)})
+  if(technical)alerts.push({kind:'source_or_service_failure',message:`${technical} conversa(s) aguardam recupera��o ou nova tentativa t�cnica. N�o s�o conclus�es sobre atendimento.`,tickets:selected.filter(row=>row.status==='technical_failure').map(row=>row.ticket_number)})
  }
  return json({period:{start,end},items:selected,alerts,summary:{total:selected.length,human:selected.filter(row=>['human','mixed'].includes(String(row.cause))).length,external:selected.filter(row=>['system','other_external'].includes(String(row.cause))).length,pending:selected.filter(row=>row.status!=='verified').length,excluded:selected.filter(row=>row.excluded).length}})
 })}
 
-export async function GET(request:Request){if(!isChatProductionEnabled())return Response.json({erro:'Chat oficial ainda não habilitado.'},{status:404});return officialGET(request)}
+export async function GET(request:Request){if(!isChatProductionEnabled())return Response.json({erro:'Chat oficial ainda n�o habilitado.'},{status:404});return officialGET(request)}
