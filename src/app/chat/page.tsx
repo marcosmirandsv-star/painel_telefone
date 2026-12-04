@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react'
 import * as XLSX from 'xlsx'
 import { supabase } from '@/lib/supabase'
+import { passwordLinkKind } from '@/lib/password-link'
 import { withRequestDeadline } from '@/lib/request-deadline'
 import { createSessionIdentityGuard } from '@/lib/session-identity'
 import { calculateAverageCsat, calculateChatAverage, calculateTeamPerformance } from '@/lib/indicators'
@@ -30,6 +31,8 @@ import { PerformanceIcon } from '@/components/ui/performance-icons'
 import { PerformanceNavigation, PerformancePageGuide } from '@/components/ui/PerformanceNavigation'
 import { chatManagementNavigation, chatAnalystNavigation, chatManagementHelp, chatAnalystHelp } from '@/lib/performance-guides'
 import ClickDeskVerifiedDailyVolume from '@/components/chat/ClickDeskVerifiedDailyVolume'
+import DailyVolumeRuler from '@/components/chat/DailyVolumeRuler'
+import {periodDates} from '@/lib/daily-volume'
 const QUALITATIVE_ANALYSIS_ENABLED_FOR_ANALYSTS = true
 
 const OFFICIAL_RESOLUTION_POLICY = 'Campo Recebidos do relatório ClickDesk, nas filas ERP/Fiscal e no intervalo selecionado. A performance inclui somente os analistas do quadro aprovado; o total operacional pode incluir outros responsáveis e atendimentos sem responsável. As capturas são atualizadas a cada 30 minutos. O CSAT ajustado exclui somente neutros externos comprovados; todas as avaliações continuam na participação.'
@@ -5591,10 +5594,7 @@ function ChatModuleDashboard({
     chat2OperationPeriodEnd &&
     clickDeskPersistedMetrics.period.start <= chat2OperationPeriodEnd
   ) {
-    const cursor = new Date(`${clickDeskPersistedMetrics.period.start}T00:00:00Z`)
-    const limit = new Date(`${chat2OperationPeriodEnd}T00:00:00Z`)
-    while (cursor <= limit) {
-      const date = cursor.toISOString().slice(0, 10)
+    for (const date of periodDates(clickDeskPersistedMetrics.period.start, chat2OperationPeriodEnd)) {
       const persistedDay = chat2OperationDailyMap.get(date)
       const covered = Boolean(persistedDay)
       chat2OperationDailyRuler.push(
@@ -5611,7 +5611,6 @@ function ChatModuleDashboard({
               review_percentage: null,
             },
       )
-      cursor.setUTCDate(cursor.getUTCDate() + 1)
     }
   }
 
@@ -5675,12 +5674,6 @@ function ChatModuleDashboard({
             100,
         )
       : null
-  const chat2OperationRecentDailyPoints = chat2OperationCoveredDays
-    .slice(-14)
-    .map((item) => ({
-      label: item.date.slice(8, 10),
-      value: Number(item.attendances),
-    }))
   const chat2WeekdayLabels = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb']
   const chat2OperationWeekdayStats = chat2OperationDaysWithVolume.reduce<
     Record<number, { total: number; days: number }>
@@ -5701,8 +5694,6 @@ function ChatModuleDashboard({
           Math.max(chat2OperationWeekdayStats[weekday].days, 1),
       ),
     }))
-  const chat2OperationPeakWeekday =
-    [...chat2OperationWeekdayPoints].sort((a, b) => b.value - a.value)[0] ?? null
   const clickDeskPreviousPeriodMatches = (!chatRangeEnabled || chatTimeMode==='month') && clickDeskPreviousMetrics?.period?.start === chat2PreviousPeriod.start && clickDeskPreviousMetrics?.period?.end === chat2PreviousPeriod.end
   const chat2PreviousAccumulated = clickDeskPreviousPeriodMatches ? clickDeskPreviousMetrics?.performance_accumulated ?? null : null
   const chat2HasPreviousComparison = clickDeskPreviousPeriodMatches && (clickDeskPreviousMetrics?.by_analyst?.length ?? 0) > 0
@@ -8030,70 +8021,16 @@ function ChatModuleDashboard({
 
           {chat2OperationCoveredDays.length > 0 ? (
             <>
-              <div className="mt-5 space-y-4">
-                <TrendLineChart
-                  label="Evolução diária · últimos 14 dias cobertos"
-                  points={chat2OperationRecentDailyPoints}
-                  singlePointLabel="Apenas um dia disponível para leitura."
-                  latestPointLabel="Último dia"
-                  highlightedPointLabel="Dia destacado"
-                />
-                <details>
-                  <summary className="cursor-pointer text-sm text-slate-400">Comparar dias da semana</summary>
-                <BarTrend
-                  label="Média de atendimentos por dia da semana"
-                  points={chat2OperationWeekdayPoints}
-                />
-                </details>
-              </div>
-
-              <div className="mt-5 rounded-lg border border-white/10 bg-slate-900/45 p-4">
-                <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
-                  <div>
-                    <p className="text-xs font-semibold uppercase tracking-[0.12em] text-slate-500">Dias do período</p>
-                    <strong className="mt-1 block text-sm text-slate-200">Volume consolidado por dia</strong>
-                  </div>
-                  <span className="text-xs text-slate-500">
-                    {chat2OperationPeakWeekday
-                      ? `Maior média semanal: ${chat2OperationPeakWeekday.label} · ${formatChatCount(chat2OperationPeakWeekday.value)} atendimentos`
-                      : 'Padrão semanal ainda sem base suficiente'}
-                  </span>
-                </div>
-
-                <div className="mt-4 flex gap-2 overflow-x-auto pb-2">
-                  {chat2OperationDailyRuler.map((item) => {
-                    const isToday = chat2OperationTodayDate === item.date
-                    const isPeak = chat2OperationPeakDay?.date === item.date
-                    return (
-                      <div
-                        key={item.date}
-                        className={`min-w-20 rounded-lg border px-3 py-3 text-center ${
-                          !item.covered
-                            ? 'border-white/5 bg-slate-950/20 text-slate-600'
-                            : isPeak
-                              ? 'border-amber-300/35 bg-amber-300/5'
-                              : isToday
-                                ? 'border-cyan-300/35 bg-cyan-300/5'
-                                : 'border-white/10 bg-slate-950/40'
-                        }`}
-                        title={
-                          item.covered
-                            ? `${formatDate(item.date)} · ${formatChatCount(item.attendances)} atendimento(s)`
-                            : `${formatDate(item.date)} · sem base diária`
-                        }
-                      >
-                        <span className="block text-[11px] text-slate-500">{item.date.slice(8, 10)}</span>
-                        <strong className="mt-1 block text-lg tabular-nums">
-                          {item.covered ? formatChatCount(item.attendances) : '—'}
-                        </strong>
-                        <span className="mt-1 block text-[10px] text-slate-500">
-                          {isPeak ? 'pico' : isToday ? 'hoje' : ''}
-                        </span>
-                      </div>
-                    )
-                  })}
-                </div>
-              </div>
+              <DailyVolumeRuler
+                key={`${clickDeskPersistedMetrics?.period?.start}:${chat2OperationPeriodEnd}:${selectedTeamId}`}
+                days={chat2OperationDailyRuler}
+                today={chat2OperationTodayDate}
+                peak={chat2OperationPeakDay?.date ?? null}
+              />
+              <details className="mt-4">
+                <summary className="cursor-pointer text-sm text-slate-400">Comparar médias por dia da semana</summary>
+                <BarTrend label="Média de atendimentos por dia da semana" points={chat2OperationWeekdayPoints} />
+              </details>
 
               {clickDeskPersistedMetrics?.date_basis?.status === 'needs_validation' && (
                 <div className="mt-4 rounded-lg border border-amber-400/20 bg-amber-400/5 px-4 py-3 text-xs leading-5 text-amber-100">
@@ -12099,7 +12036,7 @@ function ChatProductionContent(){
    else nextUrl.searchParams.set('view',tab)
    window.history.replaceState(window.history.state,'',nextUrl.pathname+nextUrl.search+nextUrl.hash)
  },[state,tab])
- useEffect(()=>{if(!enabled)return;let cancelled=false;const identityChanged=createSessionIdentityGuard();const {data:{subscription}}=supabase.auth.onAuthStateChange((_event,session)=>{if(identityChanged(session?.user)){if(!session?.user)window.location.replace('/');else window.location.reload()}});void(async()=>{try{
+ useEffect(()=>{if(!enabled)return;let cancelled=false;const currentUrl=new URL(window.location.href);if(passwordLinkKind(currentUrl.href)){window.location.replace('/'+currentUrl.search+currentUrl.hash);return}const identityChanged=createSessionIdentityGuard();const {data:{subscription}}=supabase.auth.onAuthStateChange((event,session)=>{if(event==='PASSWORD_RECOVERY'){const url=new URL(window.location.href);window.location.replace('/?type=recovery'+url.hash);return}if(identityChanged(session?.user)){if(!session?.user)window.location.replace('/');else window.location.reload()}});void(async()=>{try{
   const auth=await supabase.auth.getUser();if(identityChanged(auth.data.user)){window.location.reload();return}if(!auth.data.user)throw Error('Entre no sistema para acessar o Chat.')
   const profile=await supabase.from('profiles').select('role,chat_analyst_id').eq('id',auth.data.user.id).single();if(profile.error)throw Error('Perfil indisponível.')
   const role=normalizeUserRole(profile.data.role),chatId=profile.data.chat_analyst_id
