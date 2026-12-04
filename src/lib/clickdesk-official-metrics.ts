@@ -118,7 +118,9 @@ export async function loadOfficialPeriodRows(
   const rows = (official.data as OfficialPeriodMetric[])
     .map(metric => {
       const person = roster.get(metric.source_owner_key)
-      const isActive = Boolean(person?.active)
+      // Historical production belongs to the analyst's team even after deactivation.
+      // The scoped source RPC admits inactive owners only with resolved work through 01/12.
+      const isEligible = Boolean(person && (person.active || filters.end <= '2026-12-01'))
       return {
         ...counts(metric.source_owner_key,filters.start,filters.end),
         occurred_date: filters.end,
@@ -127,7 +129,7 @@ export async function loadOfficialPeriodRows(
         area: 'Suporte - ERP e Suporte - Fiscal',
         assignee_name: metric.source_owner_name,
         // The scoped RPC already restricts owners to the approved performance roster.
-        identity_role: isActive ? 'analyst' : 'unmapped',
+        identity_role: isEligible ? 'analyst' : 'unmapped',
         attendances: Number(metric.attendances) || 0,
         positive_reviews: Number(metric.positive_reviews) || 0,
         negative_reviews: Number(metric.negative_reviews) || 0,
