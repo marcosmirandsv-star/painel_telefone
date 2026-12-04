@@ -37,8 +37,7 @@ begin
       and r.clickdesk_owner_id not in (1,12,21,26,57,59,61,77)
       and (v_role in ('master','coordenadora','coordinator') or a.id=v_analyst_id);
 end;
-$function$
-
+$function$;
 
 CREATE OR REPLACE FUNCTION public.get_clickdesk_official_ranking_v2(p_start date, p_end date)
  RETURNS jsonb
@@ -114,5 +113,4 @@ where p_start>=date '2026-11-01' and p_start<=p_end
 and p_end<=(now() at time zone 'America/Sao_Paulo')::date
 and date_trunc('month',p_start)=date_trunc('month',p_end)
 and (ap.manager or (r.analyst_id=ap.chat_analyst_id and r.scope_id=r.team_id::text));
-$function$
-
+$function$;
