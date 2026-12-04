@@ -6,7 +6,9 @@ export const RECONCILE_AUDIT_GROUPS = {
   inventory_candidate_without_final_ledger: ['1098594','1098604','1098639'],
   absent_from_inventory_after_capture_cutoff: ['1127570','1127770','1127907'],
 } as const
-export const RECONCILE_AUDIT_IDS: readonly string[] = Object.freeze(Object.values(RECONCILE_AUDIT_GROUPS).flat())
+// Production pilot: the wider diagnostic cohort remains documented, but the
+// executor may admit exactly one ID.
+export const RECONCILE_AUDIT_IDS: readonly string[] = Object.freeze(['1081635'])
 export function isReconcileAuditTicket(value: unknown): value is string {
   return typeof value === 'string' && RECONCILE_AUDIT_IDS.includes(value)
 }
