@@ -1,6 +1,7 @@
 import {isChatProductionEnabled} from '@/lib/chat-production-gate'
 import {ApiError,authorizeClickDeskSessionClient,handle,json} from '@/lib/chat-integration-server'
 import {getServerSupabaseConfig} from '@/lib/runtime-environment'
+import {productionReadAdmin} from '@/lib/clickdesk-final-owner-server'
 export const runtime='nodejs'
 async function officialGET(request:Request){return handle(async()=>{
  if(!isChatProductionEnabled())throw new ApiError(404,'Revisão disponível somente em homologação.')
@@ -13,6 +14,7 @@ async function officialGET(request:Request){return handle(async()=>{
  if(!access.isManagement&&!access.chatAnalystId)throw new ApiError(403,'Perfil sem vínculo individual.')
  const analyst=access.isManagement?requested:access.chatAnalystId
  const patternStart=new Date(Date.parse(end+'T12:00:00Z')-13*86400000).toISOString().slice(0,10)
+ const managementAdmin=access.isManagement?productionReadAdmin():null
  const rows:Record<string,unknown>[]=[]
  let decisionHistoryUnavailable=false
  let reviewDataUnavailable=false
@@ -31,19 +33,19 @@ async function officialGET(request:Request){return handle(async()=>{
   const ids=batch.map(row=>String(row.ticket_id))
   const [reviews,decisions]=await Promise.all([
    access.admin.from('clickdesk_neutral_reviews').select('ticket_id,cause,status,attempts,analysis,exclusion_eligible,source_hash,transcript_hash,lease_token,reviewed_at,error_code').in('ticket_id',ids),
-   access.isManagement?access.admin.from('clickdesk_neutral_management_decisions').select('id,ticket_id,decision,reason,reviewer_id,created_at').in('ticket_id',ids).order('id',{ascending:false}).limit(5000):Promise.resolve({data:[],error:null}),
+   managementAdmin?managementAdmin.from('clickdesk_neutral_management_decisions').select('id,ticket_id,source_hash,decision,reason,reviewer_id,created_at').in('ticket_id',ids).order('id',{ascending:false}).limit(5000):Promise.resolve({data:[],error:null}),
   ])
   if(reviews.error){reviewDataUnavailable=true;console.error('neutral_reviews_read_failed',reviews.error.code)}
   if(decisions.error){decisionHistoryUnavailable=true;console.error('neutral_decision_history_read_failed',decisions.error.code)}
   const histories=new Map<string,typeof decisions.data>()
   for(const entry of decisions.data??[])histories.set(entry.ticket_id,[...(histories.get(entry.ticket_id)??[]),entry])
   const reviewerIds=[...new Set((decisions.data??[]).map(entry=>entry.reviewer_id))]
-  const reviewers=reviewerIds.length?await access.admin.from('profiles').select('id,full_name').in('id',reviewerIds):{data:[],error:null}
+  const reviewers=reviewerIds.length&&managementAdmin?await managementAdmin.from('profiles').select('id,full_name').in('id',reviewerIds):{data:[],error:null}
   if(reviewers.error){decisionHistoryUnavailable=true;console.error('neutral_decision_reviewers_read_failed',reviewers.error.code)}
   const reviewerNames=new Map((reviewers.data??[]).map(person=>[person.id,person.full_name]))
   for(const row of batch){
    row.review=(reviews.data??[]).find(review=>review.ticket_id===row.ticket_id)??null
-   const history=histories.get(String(row.ticket_id))??[]
+   const history=(histories.get(String(row.ticket_id))??[]).filter(entry=>entry.source_hash===row.source_hash)
    row.latest_decision=history[0]??null
    row.decision_count=history.length
    row.reviewer_name=history[0]?reviewerNames.get(history[0].reviewer_id)||'Gestão':null
