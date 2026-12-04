@@ -7,8 +7,8 @@ export const dynamic = 'force-dynamic'
 export const maxDuration = 180
 
 const ID = '1081635'
-const OPEN = Date.parse('2026-12-04T02:20:00Z')
-const CLOSE = Date.parse('2026-12-04T02:50:00Z')
+const OPEN = Date.parse('2026-12-04T01:20:00Z')
+const CLOSE = Date.parse('2026-12-04T01:40:00Z')
 const response = (body: unknown, status: number) => Response.json(body, {
   status, headers: {'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'},
 })
