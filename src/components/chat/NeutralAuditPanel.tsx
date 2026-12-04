@@ -6,7 +6,7 @@ import {supabase} from '@/lib/supabase'
 type Case = {
  ticket_id:string; ticket_number:string; analyst_id:string; analyst_name:string; team_name?:string; date:string;
  cause:string; status:string; excluded:boolean; explanation:string;
- evidence:string[]; reviewed_at?:string|null; source_hash:string;can_decide:boolean;management_decision?:string|null;
+ evidence:string[]; reviewed_at?:string|null; source_hash:string;can_decide:boolean;can_exclude:boolean;management_decision?:string|null;
  gaps?:string[];cx_observations?:Record<string,{status:string;quote?:string|null}>|null;
 }
 type ResponseData = {
@@ -211,7 +211,7 @@ export default function NeutralAuditPanel({
         {item.team_name&&<span className="ml-2 text-xs text-slate-500">· {item.team_name}</span>}</span>
        <span className={'rounded-full border px-2 py-1 text-xs '+
         (item.status==='verified'?'border-teal-300/25 text-teal-100':'border-amber-300/25 text-amber-100')}>
-        {item.status==='verified'?'Parecer verificado':'Análise pendente'}
+        {item.status==='verified'?(item.management_decision?'Decisão registrada':'Parecer verificado'):'Análise pendente'}
        </span>
       </span>
      </summary>
@@ -235,6 +235,12 @@ export default function NeutralAuditPanel({
         ?causeLabels[item.cause]||'Causa verificada':'Ainda não existe causa comprovada'}</p></div>
       <div><span className="text-xs text-slate-500">Tratamento no CSAT</span>
        <p className="text-slate-200">{decision(item)}</p></div>
+      <div className="rounded-lg border border-cyan-300/20 bg-cyan-300/5 p-3">
+       <strong className="text-slate-100">Resumo para a decisão</strong>
+       <p className="mt-1 leading-6 text-slate-300">{item.explanation}</p>
+       {Boolean(item.gaps?.length)&&<p className="mt-2 text-xs text-amber-100">Trechos ou contexto não confirmados: {item.gaps?.join(', ')}</p>}
+       <p className="mt-2 text-xs text-slate-400">Leia a conversa completa, inclusive a etapa com a IA e os intervalos entre respostas, antes de decidir. O parecer pode não identificar uma demora humana.</p>
+      </div>
       {(item.status==='verified'||item.status==='needs_review')?<>
        <div><strong className="text-slate-100">Parecer registrado</strong>
         <p className="mt-1 leading-6 text-slate-300">{item.explanation}</p></div>
@@ -253,11 +259,13 @@ export default function NeutralAuditPanel({
       </p>}
       {item.can_decide&&<div className="space-y-2 rounded-lg border border-cyan-300/20 p-3">
        <strong className="text-sm text-cyan-100">Decisão da gestão após conferir a conversa</strong>
+       <p className="text-xs text-slate-300">Uma demora de resposta humana mantém a nota no CSAT. É possível corrigir uma decisão anterior; a justificativa e o histórico ficam registrados.</p>
        <select aria-label={'Decisão do ticket '+item.ticket_number} className="form-input w-full" value={choices[item.ticket_id]||''} onChange={event=>setChoices(values=>({...values,[item.ticket_id]:event.target.value}))}>
-        <option value="">Selecione</option><option value="retain">Manter a nota no CSAT</option><option value="exclude_system">Retirar do CSAT ajustado: sistema</option><option value="exclude_external">Retirar do CSAT ajustado: fator externo</option>
+        <option value="">Selecione</option><option value="retain">Manter a nota no CSAT</option><option value="exclude_system" disabled={!item.can_exclude}>Retirar do CSAT ajustado: sistema</option><option value="exclude_external" disabled={!item.can_exclude}>Retirar do CSAT ajustado: fator externo</option>
        </select>
+       {!item.can_exclude&&<p className="text-xs text-amber-100">A exclusão exige parecer e conversa conferidos. É possível registrar a decisão de manter a nota com justificativa.</p>}
        <textarea aria-label={'Justificativa do ticket '+item.ticket_number} className="form-input w-full" rows={3} maxLength={2000} value={reason[item.ticket_id]||''} onChange={event=>setReason(values=>({...values,[item.ticket_id]:event.target.value}))} placeholder="Descreva o que conferiu na conversa e por que a contribuição humana foi ou não comprovada."/>
-       <button type="button" className="small-button" disabled={decisionBusy!==null} onClick={()=>void decide(item)}>{decisionBusy===item.ticket_id?'Registrando...':'Registrar decisão'}</button>
+       <button type="button" className="small-button" disabled={decisionBusy!==null} onClick={()=>void decide(item)}>{decisionBusy===item.ticket_id?'Registrando...':choices[item.ticket_id]==='retain'?'Manter / devolver ao CSAT':choices[item.ticket_id]?.startsWith('exclude_')?'Desconsiderar no CSAT ajustado':'Registrar decisão'}</button>
       </div>}
      </div>
     </details>)}

@@ -26,7 +26,7 @@ async function officialGET(request:Request){return handle(async()=>{
  }
  for(let offset=0;offset<rows.length;offset+=500){
   const batch=rows.slice(offset,offset+500)
-  const reviews=await access.admin.from('clickdesk_neutral_reviews').select('ticket_id,cause,status,attempts,analysis,exclusion_eligible,source_hash,reviewed_at,error_code').in('ticket_id',batch.map(row=>String(row.ticket_id)))
+  const reviews=await access.admin.from('clickdesk_neutral_reviews').select('ticket_id,cause,status,attempts,analysis,exclusion_eligible,source_hash,transcript_hash,lease_token,reviewed_at,error_code').in('ticket_id',batch.map(row=>String(row.ticket_id)))
   if(reviews.error)throw new ApiError(503,'Revisões dos neutros indisponíveis.')
   for(const row of batch)row.review=(reviews.data??[]).find(review=>review.ticket_id===row.ticket_id)??null
  }
@@ -47,9 +47,11 @@ async function officialGET(request:Request){return handle(async()=>{
   return {ticket_id:row.ticket_id,ticket_number:row.ticket_number,analyst_id:row.analyst_id,analyst_name:names.get(String(row.analyst_id))??'Analista',team_name:teamNames.get(ownersTeam.get(String(row.analyst_id))??'')??'Equipe não identificada',date:String(row.occurred_date),source_hash:row.source_hash,
    cause:verified?review.cause:'inconclusive',status:fresh?review.status:'pending',
    excluded:verified&&review.exclusion_eligible===true,
-   explanation:fresh&&typeof analysis.explanation==='string'?analysis.explanation:'Aguardando revisão da conversa.',
+   explanation:fresh&&typeof analysis.explanation==='string'?analysis.explanation:
+    fresh&&typeof analysis.management_reason==='string'?analysis.management_reason:'Aguardando revisão da conversa.',
    gaps:fresh&&Array.isArray(analysis.gaps)?analysis.gaps:[],cx_observations:fresh&&analysis.cx_observations&&typeof analysis.cx_observations==='object'?analysis.cx_observations:null,
-   can_decide:access.isManagement&&fresh&&Boolean(review.analysis)&&((review.status==='needs_review')||(review.status==='verified'&&['system','other_external'].includes(String(review.cause))&&review.exclusion_eligible!==true)),
+   can_decide:access.isManagement&&(!nested||(fresh&&['pending','needs_review','verified','technical_failure'].includes(String(review.status))&&review.lease_token==null)),
+   can_exclude:access.isManagement&&fresh&&Boolean(review.analysis)&&Boolean(review.transcript_hash)&&['needs_review','verified'].includes(String(review.status)),
    management_decision:fresh?analysis.management_decision:null,
    evidence:fresh&&Array.isArray(analysis.evidence_quotes)?analysis.evidence_quotes:[],
    pattern:fresh&&analysis.pattern_supported===true?String(analysis.pattern):'none',reviewed_at:fresh?review.reviewed_at:null}
