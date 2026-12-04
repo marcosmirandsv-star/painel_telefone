@@ -1,12 +1,13 @@
 'use client'
 
-import {useEffect,useMemo,useState} from 'react'
+import {useEffect,useMemo,useRef,useState} from 'react'
 import {supabase} from '@/lib/supabase'
 
 type Case = {
  ticket_id:string; ticket_number:string; analyst_id:string; analyst_name:string; team_name?:string; date:string;
  cause:string; status:string; excluded:boolean; explanation:string;
  evidence:string[]; reviewed_at?:string|null; source_hash:string;can_decide:boolean;can_exclude:boolean;management_decision?:string|null;
+ management_reason?:string|null;management_reviewed_at?:string|null;management_reviewer?:string|null;management_history_count?:number;
  gaps?:string[];cx_observations?:Record<string,{status:string;quote?:string|null}>|null;
 }
 type ResponseData = {
@@ -33,6 +34,8 @@ export default function NeutralAuditPanel({
  const [error,setError]=useState('')
  const [loading,setLoading]=useState(true)
  const [refresh,setRefresh]=useState(0)
+ const periodKey=`${start}|${end}|${teamId||''}`
+ const lastPeriod=useRef(periodKey)
  const [search,setSearch]=useState('')
  const [filter,setFilter]=useState<'all'|'pending'|'verified'>('all')
  const [page,setPage]=useState(0)
@@ -41,6 +44,7 @@ export default function NeutralAuditPanel({
  const [transcriptError,setTranscriptError]=useState('')
  const [transcriptLoading,setTranscriptLoading]=useState(false)
  const [decisionError,setDecisionError]=useState('')
+ const [decisionSuccess,setDecisionSuccess]=useState('')
  const [decisionBusy,setDecisionBusy]=useState<string|null>(null)
  const [reason,setReason]=useState<Record<string,string>>({})
  const [choices,setChoices]=useState<Record<string,string>>({})
@@ -48,13 +52,16 @@ export default function NeutralAuditPanel({
   const choice=choices[item.ticket_id]||''
   const explanation=reason[item.ticket_id]?.trim()||''
   if(explanation.length<30||!['exclude_system','exclude_external','retain'].includes(choice)){setDecisionError('Escolha uma decisão e escreva pelo menos 30 caracteres explicando a evidência conferida.');return}
-  setDecisionBusy(item.ticket_id);setDecisionError('')
+  setDecisionBusy(item.ticket_id);setDecisionError('');setDecisionSuccess('')
   try{
    const {data:{session}}=await supabase.auth.getSession()
    if(!session)throw Error('Sessão expirada.')
    const response=await fetch('/api/clickdesk/neutral-decision',{method:'POST',headers:{Authorization:'Bearer '+session.access_token,'Content-Type':'application/json'},body:JSON.stringify({ticket_id:item.ticket_id,source_hash:item.source_hash,decision:choice,reason:explanation})})
    const body=await response.json()
    if(!response.ok)throw Error(body.erro||body.error||'Decisão não registrada.')
+   setDecisionSuccess(`Decisão do ticket #${item.ticket_number} registrada: ${choice==='retain'?'nota mantida no CSAT':'nota retirada somente do CSAT ajustado'}.`)
+   setChoices(values=>({...values,[item.ticket_id]:''}))
+   setReason(values=>({...values,[item.ticket_id]:''}))
    setRefresh(value=>value+1)
   }catch(cause){setDecisionError(cause instanceof Error?cause.message:'Decisão não registrada.')}
   finally{setDecisionBusy(null)}
@@ -84,7 +91,10 @@ export default function NeutralAuditPanel({
  useEffect(()=>{
   let active=true
   const controller=new AbortController()
-  setData(null);setError('');setLoading(true);setPage(0);setOpenTranscript(null);setTranscript('');setTranscriptError('')
+  if(lastPeriod.current!==periodKey){
+   lastPeriod.current=periodKey;setData(null);setPage(0);setOpenTranscript(null);setTranscript('');setTranscriptError('');setDecisionSuccess('')
+  }
+  setError('');setLoading(true)
   void(async()=>{
    try {
     const {data:{session}}=await supabase.auth.getSession()
@@ -105,7 +115,7 @@ export default function NeutralAuditPanel({
    }
   })()
   return()=>{active=false;controller.abort()}
- },[start,end,teamId,refresh])
+ },[start,end,teamId,refresh,periodKey])
  const items=useMemo(()=>(data?.items??[]).filter(item=>{
   if(filter==='pending'&&item.status==='verified')return false
   if(filter==='verified'&&item.status!=='verified')return false
@@ -179,6 +189,7 @@ export default function NeutralAuditPanel({
    {error} <button type="button" className="small-button ml-2" onClick={()=>setRefresh(value=>value+1)}>Tentar novamente</button>
   </div>}
   {decisionError&&<p role="alert" className="rounded-lg border border-rose-300/20 p-3 text-sm text-rose-100">{decisionError}</p>}
+  {decisionSuccess&&<p role="status" className="rounded-lg border border-teal-300/25 bg-teal-300/10 p-3 text-sm text-teal-100">{decisionSuccess}</p>}
   {loading&&!data&&<p role="status" className="rounded-lg border border-white/10 p-4 text-sm text-slate-400">Consultando a lista de tickets...</p>}
   {data&&<section className="rounded-xl border border-white/10 bg-slate-950/25 p-4">
    <div className="flex flex-wrap items-center justify-between gap-3">
@@ -235,6 +246,13 @@ export default function NeutralAuditPanel({
         ?causeLabels[item.cause]||'Causa verificada':'Ainda não existe causa comprovada'}</p></div>
       <div><span className="text-xs text-slate-500">Tratamento no CSAT</span>
        <p className="text-slate-200">{decision(item)}</p></div>
+      {item.management_decision&&<div className="rounded-lg border border-teal-300/30 bg-teal-300/10 p-3" role="status">
+       <strong className="text-teal-100">Decisão da gestão registrada</strong>
+       <p className="mt-1 text-slate-100">{item.management_decision==='retain'?'Mantido no CSAT':'Desconsiderado somente no CSAT ajustado'}</p>
+       <p className="mt-1 text-xs text-slate-300">{item.management_reviewer||'Gestão'}{item.management_reviewed_at?' · '+new Date(item.management_reviewed_at).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'}):''}{item.management_history_count&&item.management_history_count>1?' · '+item.management_history_count+' decisões no histórico':''}</p>
+       {item.management_reason&&<p className="mt-2 text-sm leading-6 text-slate-200">Justificativa: {item.management_reason}</p>}
+      </div>}
+      {decisionSuccess&&decisionSuccess.includes(`#${item.ticket_number} `)&&<p role="status" className="rounded-lg border border-teal-300/25 bg-teal-300/10 p-3 text-sm text-teal-100">{decisionSuccess}</p>}
       <div className="rounded-lg border border-cyan-300/20 bg-cyan-300/5 p-3">
        <strong className="text-slate-100">Resumo para a decisão</strong>
        <p className="mt-1 leading-6 text-slate-300">{item.explanation}</p>
@@ -258,7 +276,7 @@ export default function NeutralAuditPanel({
        Não há justificativa para exclusão automática do CSAT.
       </p>}
       {item.can_decide&&<div className="space-y-2 rounded-lg border border-cyan-300/20 p-3">
-       <strong className="text-sm text-cyan-100">Decisão da gestão após conferir a conversa</strong>
+       <strong className="text-sm text-cyan-100">{item.management_decision?'Corrigir decisão registrada':'Decisão da gestão após conferir a conversa'}</strong>
        <p className="text-xs text-slate-300">Uma demora de resposta humana mantém a nota no CSAT. É possível corrigir uma decisão anterior; a justificativa e o histórico ficam registrados.</p>
        <select aria-label={'Decisão do ticket '+item.ticket_number} className="form-input w-full" value={choices[item.ticket_id]||''} onChange={event=>setChoices(values=>({...values,[item.ticket_id]:event.target.value}))}>
         <option value="">Selecione</option><option value="retain">Manter a nota no CSAT</option><option value="exclude_system" disabled={!item.can_exclude}>Retirar do CSAT ajustado: sistema</option><option value="exclude_external" disabled={!item.can_exclude}>Retirar do CSAT ajustado: fator externo</option>
