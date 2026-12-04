@@ -211,7 +211,7 @@ export default function NeutralAuditPanel({
         {item.team_name&&<span className="ml-2 text-xs text-slate-500">· {item.team_name}</span>}</span>
        <span className={'rounded-full border px-2 py-1 text-xs '+
         (item.status==='verified'?'border-teal-300/25 text-teal-100':'border-amber-300/25 text-amber-100')}>
-        {item.status==='verified'?'Parecer verificado':'Análise pendente'}
+        {item.status==='verified'?(item.management_decision?'Decisão registrada':'Parecer verificado'):'Análise pendente'}
        </span>
       </span>
      </summary>
