@@ -47,7 +47,8 @@ async function officialGET(request:Request){return handle(async()=>{
   return {ticket_id:row.ticket_id,ticket_number:row.ticket_number,analyst_id:row.analyst_id,analyst_name:names.get(String(row.analyst_id))??'Analista',team_name:teamNames.get(ownersTeam.get(String(row.analyst_id))??'')??'Equipe não identificada',date:String(row.occurred_date),source_hash:row.source_hash,
    cause:verified?review.cause:'inconclusive',status:fresh?review.status:'pending',
    excluded:verified&&review.exclusion_eligible===true,
-   explanation:fresh&&typeof analysis.explanation==='string'?analysis.explanation:'Aguardando revisão da conversa.',
+   explanation:fresh&&typeof analysis.explanation==='string'?analysis.explanation:
+    fresh&&typeof analysis.management_reason==='string'?analysis.management_reason:'Aguardando revisão da conversa.',
    gaps:fresh&&Array.isArray(analysis.gaps)?analysis.gaps:[],cx_observations:fresh&&analysis.cx_observations&&typeof analysis.cx_observations==='object'?analysis.cx_observations:null,
    can_decide:access.isManagement&&(!nested||(fresh&&['pending','needs_review','verified','technical_failure'].includes(String(review.status))&&review.lease_token==null)),
    can_exclude:access.isManagement&&fresh&&Boolean(review.analysis)&&Boolean(review.transcript_hash)&&['needs_review','verified'].includes(String(review.status)),
