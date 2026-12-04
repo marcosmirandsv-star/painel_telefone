@@ -5,7 +5,7 @@ const fs = require('node:fs')
 const ts = require('typescript')
 const source = fs.readFileSync('src/app/api/clickdesk/reconcile-audit-pilot-cron/route.ts','utf8')
 const code = ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText
-const slot = '2026-12-04T02:30:00Z'
+const slot = '2026-12-04T01:25:00Z'
 function setup({authenticated=true,now=slot,env=true,failClose=false,throwExecutor=false}={}){
  let executions=0,closed=0,body=null
  const ctx={exports:{},Request,Response,URL,console:{error:()=>{}},process:{env:env?{VERCEL_ENV:'production',NEXT_PUBLIC_SUPABASE_URL:'https://qmetbydkepfdgfqkdkai.supabase.co',CRON_SECRET:'fixture'}:{}},Date:class extends Date{static now(){return Date.parse(now)}}}
@@ -20,7 +20,7 @@ function setup({authenticated=true,now=slot,env=true,failClose=false,throwExecut
 }
 const request=()=>new Request('https://example.test/api/clickdesk/reconcile-audit-pilot-cron')
 test('cron denies unauthenticated, preview, early and expired requests without execution',async()=>{
- for(const setting of [{authenticated:false},{env:false},{now:'2026-12-04T02:19:59Z'},{now:'2026-12-04T02:50:00Z'}]){
+ for(const setting of [{authenticated:false},{env:false},{now:'2026-12-04T01:19:59Z'},{now:'2026-12-04T01:40:00Z'}]){
   const x=setup(setting),r=await x.get(request())
   assert.equal(r.ok,false);assert.deepEqual(x.counts(),{executions:0,closed:0,body:null})
  }
