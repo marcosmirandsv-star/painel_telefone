@@ -26,9 +26,25 @@ async function officialGET(request:Request){return handle(async()=>{
  }
  for(let offset=0;offset<rows.length;offset+=500){
   const batch=rows.slice(offset,offset+500)
-  const reviews=await access.admin.from('clickdesk_neutral_reviews').select('ticket_id,cause,status,attempts,analysis,exclusion_eligible,source_hash,transcript_hash,lease_token,reviewed_at,error_code').in('ticket_id',batch.map(row=>String(row.ticket_id)))
-  if(reviews.error)throw new ApiError(503,'Revisões dos neutros indisponíveis.')
-  for(const row of batch)row.review=(reviews.data??[]).find(review=>review.ticket_id===row.ticket_id)??null
+  const ids=batch.map(row=>String(row.ticket_id))
+  const [reviews,decisions]=await Promise.all([
+   access.admin.from('clickdesk_neutral_reviews').select('ticket_id,cause,status,attempts,analysis,exclusion_eligible,source_hash,transcript_hash,lease_token,reviewed_at,error_code').in('ticket_id',ids),
+   access.isManagement?access.admin.from('clickdesk_neutral_management_decisions').select('id,ticket_id,decision,reason,reviewer_id,created_at').in('ticket_id',ids).order('id',{ascending:false}).limit(5000):Promise.resolve({data:[],error:null}),
+  ])
+  if(reviews.error||decisions.error)throw new ApiError(503,'Revisões dos neutros indisponíveis.')
+  const histories=new Map<string,typeof decisions.data>()
+  for(const entry of decisions.data??[])histories.set(entry.ticket_id,[...(histories.get(entry.ticket_id)??[]),entry])
+  const reviewerIds=[...new Set((decisions.data??[]).map(entry=>entry.reviewer_id))]
+  const reviewers=reviewerIds.length?await access.admin.from('profiles').select('id,full_name').in('id',reviewerIds):{data:[],error:null}
+  if(reviewers.error)throw new ApiError(503,'Não foi possível consultar os responsáveis pelas decisões.')
+  const reviewerNames=new Map((reviewers.data??[]).map(person=>[person.id,person.full_name]))
+  for(const row of batch){
+   row.review=(reviews.data??[]).find(review=>review.ticket_id===row.ticket_id)??null
+   const history=histories.get(String(row.ticket_id))??[]
+   row.latest_decision=history[0]??null
+   row.decision_count=history.length
+   row.reviewer_name=history[0]?reviewerNames.get(history[0].reviewer_id)||'Gestão':null
+  }
  }
  const [people,teams]=await Promise.all([
   access.admin.from('chat_analysts').select('id,name,team_id'),
@@ -52,7 +68,11 @@ async function officialGET(request:Request){return handle(async()=>{
    gaps:fresh&&Array.isArray(analysis.gaps)?analysis.gaps:[],cx_observations:fresh&&analysis.cx_observations&&typeof analysis.cx_observations==='object'?analysis.cx_observations:null,
    can_decide:access.isManagement&&(!nested||(fresh&&['pending','needs_review','verified','technical_failure'].includes(String(review.status))&&review.lease_token==null)),
    can_exclude:access.isManagement&&fresh&&Boolean(review.analysis)&&Boolean(review.transcript_hash)&&['needs_review','verified'].includes(String(review.status)),
-   management_decision:fresh?analysis.management_decision:null,
+   management_decision:fresh&&row.latest_decision?(row.latest_decision as {decision:string}).decision:null,
+   management_reason:fresh&&row.latest_decision?(row.latest_decision as {reason:string}).reason:null,
+   management_reviewed_at:fresh&&row.latest_decision?(row.latest_decision as {created_at:string}).created_at:null,
+   management_reviewer:fresh?row.reviewer_name:null,
+   management_history_count:fresh?row.decision_count:0,
    evidence:fresh&&Array.isArray(analysis.evidence_quotes)?analysis.evidence_quotes:[],
    pattern:fresh&&analysis.pattern_supported===true?String(analysis.pattern):'none',reviewed_at:fresh?review.reviewed_at:null}
  })
