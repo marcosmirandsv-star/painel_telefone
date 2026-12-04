@@ -3,11 +3,11 @@ create table public.reconcile_audit_sample_control (
   singleton boolean primary key default true check(singleton),
   enabled boolean not null default false,
   expires_at timestamptz not null default '-infinity',
-  reserved_requests integer not null default 0 check(reserved_requests between 0 and 360)
+  reserved_requests integer not null default 0 check(reserved_requests between 0 and 24)
 );
 insert into public.reconcile_audit_sample_control(singleton) values(true);
 create table public.reconcile_audit_sample_runs (
-  ticket_id text primary key check(ticket_id in ('1081635','1081995','1082091','1081984','1082682','1082779','1082761','1084696','1085121','1098594','1098604','1098639','1127570','1127770','1127907')),
+  ticket_id text primary key check(ticket_id='1081635'),
   status text not null check(status in ('running','done','stopped')),
   started_at timestamptz not null default now(),
   deadline_at timestamptz not null,
@@ -25,10 +25,10 @@ declare cutoff timestamptz;
 begin
  perform pg_advisory_xact_lock(hashtext('reconcile-audit-sample-20261203'));
  update public.reconcile_audit_sample_runs set status='stopped',finished_at=clock_timestamp(),result=jsonb_build_object('reason','execution_expired') where status='running' and deadline_at<=clock_timestamp();
- if p_ticket is null or p_ticket not in ('1081635','1081995','1082091','1081984','1082682','1082779','1082761','1084696','1085121','1098594','1098604','1098639','1127570','1127770','1127907') then return null; end if;
+ if p_ticket is null or p_ticket<>'1081635' then return null; end if;
  if exists(select 1 from public.reconcile_audit_sample_runs where ticket_id=p_ticket or status='running' or (status='stopped' and result->>'reason'='source_rate_limited')) then return null; end if;
  update public.reconcile_audit_sample_control set reserved_requests=reserved_requests+24
- where singleton and enabled and expires_at>clock_timestamp() and reserved_requests<=336
+ where singleton and enabled and expires_at>clock_timestamp() and reserved_requests=0
  returning least(expires_at,clock_timestamp()+interval '120 seconds') into cutoff;
  if cutoff is null then return null; end if;
  insert into public.reconcile_audit_sample_runs(ticket_id,status,deadline_at) values(p_ticket,'running',cutoff);
@@ -53,9 +53,8 @@ begin
  where ticket_id=p_ticket and status='running';
  get diagnostics changed=row_count;
  if changed<>1 then return false; end if;
- if p_result->>'reason'='source_rate_limited' then
-   update public.reconcile_audit_sample_control set enabled=false where singleton;
- end if;
+ -- A single pilot admission consumes the entire allowance. Always close the gate.
+ update public.reconcile_audit_sample_control set enabled=false where singleton;
  return exists(select 1 from public.reconcile_audit_sample_runs where ticket_id=p_ticket and status=p_status and result=p_result and deadline_at>clock_timestamp());
 end $$;
 revoke all on function public.finish_reconcile_audit_sample(text,text,jsonb) from public,anon,authenticated;
