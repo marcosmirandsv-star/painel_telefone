@@ -3754,7 +3754,10 @@ function ChatModuleDashboard({
   )
     .filter((item) => {
       if (!item.analyst_id) return false
-      if (!analysts.some((analyst) => analyst.id === item.analyst_id && analyst.active)) return false
+      // Preserve completed historical work after a later deactivation.
+      // The official API has already verified the owner and the captured period.
+      if (!analysts.some((analyst) => analyst.id === item.analyst_id &&
+        (analyst.active || chatAuditPeriod.end <= '2026-12-01'))) return false
       return selectedTeamId === 'all' || item.team_id === selectedTeamId
     })
     .map((item) => {
