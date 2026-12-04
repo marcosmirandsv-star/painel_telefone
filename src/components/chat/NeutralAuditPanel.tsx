@@ -58,7 +58,7 @@ export default function NeutralAuditPanel({
    if(!session)throw Error('Sessão expirada.')
    const response=await fetch('/api/clickdesk/neutral-decision',{method:'POST',headers:{Authorization:'Bearer '+session.access_token,'Content-Type':'application/json'},body:JSON.stringify({ticket_id:item.ticket_id,source_hash:item.source_hash,decision:choice,reason:explanation})})
    const body=await response.json()
-   if(!response.ok)throw Error(body.erro||body.error||'Decisão não registrada.')
+   if(!response.ok||body.saved!==true||body.ticket_id!==item.ticket_id||body.decision!==choice)throw Error(body.erro||body.error||'O servidor não confirmou a gravação da decisão.')
    setDecisionSuccess(`Decisão do ticket #${item.ticket_number} registrada: ${choice==='retain'?'nota mantida no CSAT':'nota retirada somente do CSAT ajustado'}.`)
    setChoices(values=>({...values,[item.ticket_id]:''}))
    setReason(values=>({...values,[item.ticket_id]:''}))
