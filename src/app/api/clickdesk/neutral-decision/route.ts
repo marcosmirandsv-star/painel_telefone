@@ -15,7 +15,9 @@ export async function POST(request:Request){return handle(async()=>{
  const user=await access.admin.auth.getUser(request.headers.get('authorization')?.replace(/^Bearer /i,''))
  if(user.error||!user.data.user)throw new ApiError(401,'Sessão inválida.')
  const result=await access.admin.rpc('decide_clickdesk_neutral',{p_ticket:ticket_id,p_source_hash:source_hash,p_reviewer:user.data.user.id,p_decision:decision,p_reason:reason.trim()})
- if(result.error)throw new ApiError(503,'Não foi possível registrar a decisão.')
+ if(result.error){console.error('neutral_decision_rpc_failed',result.error.code);throw new ApiError(503,'Não foi possível registrar a decisão.')}
  if(result.data!==true)throw new ApiError(409,'Ticket alterado ou ainda sem parecer revisável. Atualize a auditoria.')
+ const persisted=await access.admin.from('clickdesk_neutral_management_decisions').select('decision').eq('ticket_id',ticket_id).eq('source_hash',source_hash).order('id',{ascending:false}).limit(1).maybeSingle()
+ if(persisted.error||persisted.data?.decision!==decision){console.error('neutral_decision_confirmation_failed',persisted.error?.code??'decision_mismatch');throw new ApiError(503,'Não foi possível confirmar a gravação. Atualize a auditoria antes de tentar novamente.')}
  return json({saved:true,ticket_id,decision})
 })}

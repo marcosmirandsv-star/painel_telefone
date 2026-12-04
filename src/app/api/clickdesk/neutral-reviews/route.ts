@@ -14,6 +14,8 @@ async function officialGET(request:Request){return handle(async()=>{
  const analyst=access.isManagement?requested:access.chatAnalystId
  const patternStart=new Date(Date.parse(end+'T12:00:00Z')-13*86400000).toISOString().slice(0,10)
  const rows:Record<string,unknown>[]=[]
+ let decisionHistoryUnavailable=false
+ let reviewDataUnavailable=false
  for(let offset=0;offset<10000;offset+=500){
   let query=access.admin.from('clickdesk_official_period_votes').select('ticket_id,ticket_number,analyst_id,team_id,occurred_date,original_label,source_hash').eq('original_label','Neutro').eq('period_start',start).eq('period_end',end).order('ticket_id')
   if(analyst)query=query.eq('analyst_id',analyst)
@@ -31,12 +33,13 @@ async function officialGET(request:Request){return handle(async()=>{
    access.admin.from('clickdesk_neutral_reviews').select('ticket_id,cause,status,attempts,analysis,exclusion_eligible,source_hash,transcript_hash,lease_token,reviewed_at,error_code').in('ticket_id',ids),
    access.isManagement?access.admin.from('clickdesk_neutral_management_decisions').select('id,ticket_id,decision,reason,reviewer_id,created_at').in('ticket_id',ids).order('id',{ascending:false}).limit(5000):Promise.resolve({data:[],error:null}),
   ])
-  if(reviews.error||decisions.error)throw new ApiError(503,'Revisões dos neutros indisponíveis.')
+  if(reviews.error){reviewDataUnavailable=true;console.error('neutral_reviews_read_failed',reviews.error.code)}
+  if(decisions.error){decisionHistoryUnavailable=true;console.error('neutral_decision_history_read_failed',decisions.error.code)}
   const histories=new Map<string,typeof decisions.data>()
   for(const entry of decisions.data??[])histories.set(entry.ticket_id,[...(histories.get(entry.ticket_id)??[]),entry])
   const reviewerIds=[...new Set((decisions.data??[]).map(entry=>entry.reviewer_id))]
   const reviewers=reviewerIds.length?await access.admin.from('profiles').select('id,full_name').in('id',reviewerIds):{data:[],error:null}
-  if(reviewers.error)throw new ApiError(503,'Não foi possível consultar os responsáveis pelas decisões.')
+  if(reviewers.error){decisionHistoryUnavailable=true;console.error('neutral_decision_reviewers_read_failed',reviewers.error.code)}
   const reviewerNames=new Map((reviewers.data??[]).map(person=>[person.id,person.full_name]))
   for(const row of batch){
    row.review=(reviews.data??[]).find(review=>review.ticket_id===row.ticket_id)??null
@@ -61,13 +64,13 @@ async function officialGET(request:Request){return handle(async()=>{
   const fresh=review.source_hash===row.source_hash
   const verified=fresh&&review.status==='verified'
   return {ticket_id:row.ticket_id,ticket_number:row.ticket_number,analyst_id:row.analyst_id,analyst_name:names.get(String(row.analyst_id))??'Analista',team_name:teamNames.get(ownersTeam.get(String(row.analyst_id))??'')??'Equipe não identificada',date:String(row.occurred_date),source_hash:row.source_hash,
-   cause:verified?review.cause:'inconclusive',status:fresh?review.status:'pending',
+   cause:verified?review.cause:'inconclusive',status:reviewDataUnavailable?'unavailable':fresh?review.status:'pending',
    excluded:verified&&review.exclusion_eligible===true,
    explanation:fresh&&typeof analysis.explanation==='string'?analysis.explanation:
     fresh&&typeof analysis.management_reason==='string'?analysis.management_reason:'Aguardando revisão da conversa.',
    gaps:fresh&&Array.isArray(analysis.gaps)?analysis.gaps:[],cx_observations:fresh&&analysis.cx_observations&&typeof analysis.cx_observations==='object'?analysis.cx_observations:null,
-   can_decide:access.isManagement&&(!nested||(fresh&&['pending','needs_review','verified','technical_failure'].includes(String(review.status))&&review.lease_token==null)),
-   can_exclude:access.isManagement&&fresh&&Boolean(review.analysis)&&Boolean(review.transcript_hash)&&['needs_review','verified'].includes(String(review.status)),
+   can_decide:access.isManagement&&!decisionHistoryUnavailable&&!reviewDataUnavailable&&(!nested||(fresh&&['pending','needs_review','verified','technical_failure'].includes(String(review.status))&&review.lease_token==null)),
+   can_exclude:access.isManagement&&!decisionHistoryUnavailable&&!reviewDataUnavailable&&fresh&&Boolean(review.analysis)&&Boolean(review.transcript_hash)&&['needs_review','verified'].includes(String(review.status)),
    management_decision:fresh&&row.latest_decision?(row.latest_decision as {decision:string}).decision:null,
    management_reason:fresh&&row.latest_decision?(row.latest_decision as {reason:string}).reason:null,
    management_reviewed_at:fresh&&row.latest_decision?(row.latest_decision as {created_at:string}).created_at:null,
@@ -82,6 +85,8 @@ async function officialGET(request:Request){return handle(async()=>{
  const technical=selected.filter(row=>row.status==='technical_failure').length
  const alerts:Array<{kind:string;message:string;tickets:unknown[]}>=[]
  if(access.isManagement){
+  if(reviewDataUnavailable)alerts.push({kind:'review_data_unavailable',message:'Votos oficiais disponíveis, mas os pareceres não puderam ser consultados. Estados de revisão e exclusões não confirmados; novas decisões bloqueadas.',tickets:[]})
+  if(decisionHistoryUnavailable)alerts.push({kind:'decision_history_unavailable',message:'Histórico de decisões indisponível. Os neutros permanecem visíveis, mas novas decisões estão bloqueadas até a conferência do histórico.',tickets:[]})
   const corrections=await access.admin.rpc('get_clickdesk_event_correction_summary')
   // A indisponibilidade de uma conferência auxiliar não deve ocultar os votos oficiais.
   if(corrections.error)alerts.push({kind:'source_check_unavailable',message:'A conferência auxiliar de movimentações está indisponível. Os tickets oficiais permanecem visíveis; confira a fonte antes de finalizar os pareceres.',tickets:[]})
