@@ -312,7 +312,7 @@ export default function NeutralAuditPanel({
       <div className="flex flex-wrap items-center justify-between gap-2">
        <div><span className="text-xs text-slate-500">Identificador de origem</span>
         <p className="font-mono text-slate-200">{item.ticket_id}</p></div>
-       <div className="flex flex-wrap gap-2"><button type="button" className="small-button" disabled={auditBusy===item.ticket_id} onClick={()=>void intelligentAudit(item)}>
+       <div className="flex flex-wrap gap-2"><button type="button" className="small-button" disabled={auditBusy!==null} onClick={()=>void intelligentAudit(item)}>
         {auditBusy===item.ticket_id?'Auditando...':'Consultar conversa'}</button>
         <button type="button" className="small-button" onClick={()=>{setManualMode(values=>({...values,[item.ticket_id]:true}));if(openTranscript!==item.ticket_id)void toggleTranscript(item)}}>Auditoria manual · sem IA</button>
        </div>
