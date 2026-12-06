@@ -34,6 +34,12 @@ export async function POST(request:Request){return handle(async()=>{
  if(typeof ticket_id!=='string'||!/^\d{1,20}$/.test(ticket_id)||typeof source_hash!=='string'||!/^[a-f0-9]{64}$/i.test(source_hash)
   ||!['exclude_system','exclude_external','exclude_mixed','retain'].includes(String(decision))||typeof reason!=='string'||reason.trim().length<30||reason.length>2000)throw new ApiError(400,'Informe a decisão e uma justificativa de 30 a 2000 caracteres.')
  const admin=productionReadAdmin()
+ const rating=await admin.from('clickdesk_event_ratings').select('rated_at,source_hash,original_label,sentiment,analyst_id').eq('ticket_id',ticket_id).maybeSingle()
+ if(rating.error)throw new ApiError(503,'Avaliação indisponível.')
+ if(!rating.data||rating.data.source_hash!==source_hash||rating.data.original_label!=='Neutro'||rating.data.sentiment!=='negative'||rating.data.rated_at<'2026-12-01T03:00:00Z')throw new ApiError(409,'Competência histórica ou avaliação alterada.')
+ const vote=await admin.from('clickdesk_official_period_votes').select('ticket_id').eq('ticket_id',ticket_id).eq('source_hash',source_hash).eq('analyst_id',rating.data.analyst_id).eq('original_label','Neutro').gte('period_start','2026-12-01').limit(1).maybeSingle()
+ if(vote.error)throw new ApiError(503,'Voto oficial indisponível.')
+ if(!vote.data)throw new ApiError(409,'Voto oficial não confirmado.')
  const result=await admin.rpc('decide_clickdesk_neutral',{p_ticket:ticket_id,p_source_hash:source_hash,p_reviewer:access.userId,p_decision:decision,p_reason:reason.trim()})
  if(result.error){console.error('neutral_decision_rpc_failed',result.error.code);throw new ApiError(503,'Não foi possível registrar a decisão.')}
  if(result.data!==true){
@@ -62,7 +68,7 @@ export async function GET(request:Request){return handle(async()=>{
  const rating=await admin.from('clickdesk_event_ratings').select('source_hash,original_label,sentiment,rated_at').eq('ticket_id',ticket).maybeSingle()
  if(rating.error)throw new ApiError(503,'Avaliação indisponível.')
  if(!rating.data||rating.data.source_hash!==hash||rating.data.original_label!=='Neutro'||rating.data.sentiment!=='negative'
-   ||rating.data.rated_at<'2026-11-01T03:00:00Z'||rating.data.rated_at>='2026-12-01T03:00:00Z')throw new ApiError(404,'Avaliação não encontrada neste período.')
+   ||rating.data.rated_at<'2026-11-01T03:00:00Z')throw new ApiError(404,'Avaliação não encontrada neste período.')
  return json({ticket_id:ticket,transcript:'Texto disponível da conversa. Anexos não são exibidos nesta leitura.\n\n'+await verifiedTranscript(ticket)})
 })}
 
