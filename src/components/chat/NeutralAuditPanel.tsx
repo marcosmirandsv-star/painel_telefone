@@ -96,7 +96,7 @@ export default function NeutralAuditPanel({
    const {data:{session}}=await supabase.auth.getSession()
    if(!session)throw Error('Sua sessão expirou. Entre novamente.')
    const query=new URLSearchParams({ticket_id:item.ticket_id,source_hash:item.source_hash})
-   const response=await fetch('/api/clickdesk/neutral-intelligent?'+query.toString(),{
+   const response=await fetch((item.date<'2026-12-01'?'/api/clickdesk/neutral-decision?':'/api/clickdesk/neutral-intelligent?')+query.toString(),{
     cache:'no-store',headers:{Authorization:'Bearer '+session.access_token}
    })
    const body=await response.json()
@@ -313,9 +313,9 @@ export default function NeutralAuditPanel({
       <div className="flex flex-wrap items-center justify-between gap-2">
        <div><span className="text-xs text-slate-500">Identificador de origem</span>
         <p className="font-mono text-slate-200">{item.ticket_id}</p></div>
-       <div className="flex flex-wrap gap-2"><button type="button" className="small-button" disabled={auditBusy!==null} onClick={()=>void intelligentAudit(item)}>
+       <div className="flex flex-wrap gap-2">{item.date<'2026-12-01'?<><span className="text-xs text-slate-400">Histórico · somente leitura</span><button type="button" className="small-button" onClick={()=>void toggleTranscript(item)}>Consultar conversa histórica</button></>:<><button type="button" className="small-button" disabled={auditBusy!==null} onClick={()=>void intelligentAudit(item)}>
         {auditBusy===item.ticket_id?'Auditando...':'Consultar conversa'}</button>
-        <button type="button" className="small-button" onClick={()=>{setManualMode(values=>({...values,[item.ticket_id]:true}));if(openTranscript!==item.ticket_id)void toggleTranscript(item)}}>Auditoria manual · sem IA</button>
+        <button type="button" className="small-button" onClick={()=>{setManualMode(values=>({...values,[item.ticket_id]:true}));if(openTranscript!==item.ticket_id)void toggleTranscript(item)}}>Auditoria manual · sem IA</button></>}
        </div>
       </div>
       {auditBusy===item.ticket_id&&<p role="status" className="rounded-lg border border-cyan-300/25 p-3 text-xs text-cyan-100">{auditPhase}</p>}
@@ -326,9 +326,9 @@ export default function NeutralAuditPanel({
         transcriptError?<p role="alert" className="text-sm text-amber-100">{transcriptError}</p>:
         <pre className="max-h-[460px] overflow-auto whitespace-pre-wrap break-words font-sans text-xs leading-6 text-slate-300">{transcript}</pre>}
       </div>}
-      {openTranscript===item.ticket_id&&auditReport&&<><NeutralIntelligentReport report={auditReport.report} model={auditReport.model} version={auditReport.prompt_version} onUseReason={()=>setReason(values=>({...values,[item.ticket_id]:auditReport.report.manager_reason}))}/><button type="button" className="small-button" disabled={auditBusy===item.ticket_id} onClick={()=>void intelligentAudit(item,true)}>Reprocessar auditoria da IA</button></>}
+      {item.date>='2026-12-01'&&openTranscript===item.ticket_id&&auditReport&&<><NeutralIntelligentReport report={auditReport.report} model={auditReport.model} version={auditReport.prompt_version} onUseReason={()=>setReason(values=>({...values,[item.ticket_id]:auditReport.report.manager_reason}))}/><button type="button" className="small-button" disabled={auditBusy===item.ticket_id} onClick={()=>void intelligentAudit(item,true)}>Reprocessar auditoria da IA</button></>}
       {openTranscript===item.ticket_id&&reportHistory.some(entry=>entry.status==='completed')&&<details className="rounded-lg border border-white/10 p-3"><summary className="cursor-pointer">Versões anteriores da auditoria</summary>{reportHistory.filter(entry=>entry.status==='completed'&&entry.report).map(entry=><button type="button" className="small-button m-1" key={entry.id} onClick={()=>setAuditReport({report:entry.report!,model:entry.model,prompt_version:entry.prompt_version})}>#{entry.id} · {new Date(entry.started_at).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'})}</button>)}</details>}
-      {manualMode[item.ticket_id]&&openTranscript===item.ticket_id&&<div className="space-y-2 rounded-lg border border-teal-300/25 p-3 text-xs text-teal-100"><strong>Auditoria manual · sem IA</strong><p>Registre suas observações e evidências. Você pode salvá-las antes de decidir o CSAT.</p><textarea className="form-input w-full" rows={4} maxLength={5000} aria-label="Observações manuais" value={manualObservation} onChange={event=>setManualObservation(event.target.value)} placeholder="Análise da jornada e da atuação do analista"/><textarea className="form-input w-full" rows={2} maxLength={3000} aria-label="Evidências manuais" value={manualEvidence} onChange={event=>setManualEvidence(event.target.value)} placeholder="Trechos, participantes e horários conferidos"/><button type="button" className="small-button" onClick={()=>void saveManualNote(item)}>Salvar observações manuais</button>{manualStatus&&<p role="status">{manualStatus}</p>}</div>}
+      {item.date>='2026-12-01'&&manualMode[item.ticket_id]&&openTranscript===item.ticket_id&&<div className="space-y-2 rounded-lg border border-teal-300/25 p-3 text-xs text-teal-100"><strong>Auditoria manual · sem IA</strong><p>Registre suas observações e evidências. Você pode salvá-las antes de decidir o CSAT.</p><textarea className="form-input w-full" rows={4} maxLength={5000} aria-label="Observações manuais" value={manualObservation} onChange={event=>setManualObservation(event.target.value)} placeholder="Análise da jornada e da atuação do analista"/><textarea className="form-input w-full" rows={2} maxLength={3000} aria-label="Evidências manuais" value={manualEvidence} onChange={event=>setManualEvidence(event.target.value)} placeholder="Trechos, participantes e horários conferidos"/><button type="button" className="small-button" onClick={()=>void saveManualNote(item)}>Salvar observações manuais</button>{manualStatus&&<p role="status">{manualStatus}</p>}</div>}
       {openTranscript===item.ticket_id&&manualNotes.length>0&&<details className="rounded-lg border border-white/10 p-3"><summary className="cursor-pointer">Histórico de observações manuais ({manualNotes.length})</summary>{manualNotes.map(note=><div key={note.id} className="mt-2 border-t border-white/10 pt-2 text-xs"><strong>{new Date(note.created_at).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'})} · {note.author_id}</strong><p>{note.observation}</p>{note.evidence&&<p>Evidências: {note.evidence}</p>}</div>)}</details>}
       <div><span className="text-xs text-slate-500">Causa identificada</span>
        <p className="text-slate-200">{item.management_decision==='exclude_mixed'?'Fatores mistos sem falha humana relevante':item.status==='verified'
@@ -364,7 +364,7 @@ export default function NeutralAuditPanel({
        Ticket identificado na avaliação oficial, mas ainda sem análise de CX concluída.
        Não há justificativa para exclusão automática do CSAT.
       </p>}
-      {item.can_decide&&<div className="space-y-2 rounded-lg border border-cyan-300/20 p-3">
+      {item.date>='2026-12-01'&&item.can_decide&&<div className="space-y-2 rounded-lg border border-cyan-300/20 p-3">
        <strong className="text-sm text-cyan-100">{item.management_decision?'Corrigir decisão registrada':'Decisão da gestão após conferir a conversa'}</strong>
        <p className="text-xs text-slate-300">Uma demora de resposta humana mantém a nota no CSAT. É possível corrigir uma decisão anterior; a justificativa e o histórico ficam registrados.</p>
        <select aria-label={'Decisão do ticket '+item.ticket_number} className="form-input w-full" value={choices[item.ticket_id]||''} onChange={event=>setChoices(values=>({...values,[item.ticket_id]:event.target.value}))}>
