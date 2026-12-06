@@ -3,6 +3,7 @@
 import {useEffect,useMemo,useRef,useState} from 'react'
 import {supabase} from '@/lib/supabase'
 import NeutralIntelligentReport,{type AuditReport} from './NeutralIntelligentReport'
+import RatingStars from './RatingStars'
 
 type Case = {
  ticket_id:string; ticket_number:string; analyst_id:string; analyst_name:string; team_name?:string; date:string;
@@ -299,7 +300,7 @@ export default function NeutralAuditPanel({
      className="rounded-lg border border-white/10 bg-slate-900/40">
      <summary className="cursor-pointer p-3 text-sm">
       <span className="flex flex-wrap items-center justify-between gap-3">
-       <span><strong className="text-slate-100">#{item.ticket_number}</strong>
+       <span><strong className="text-slate-100">#{item.ticket_number}</strong><span className="ml-2"><RatingStars score={3}/></span>
         <span className="ml-2 text-slate-400">{day(item.date)} · {item.analyst_name}</span>
         {item.team_name&&<span className="ml-2 text-xs text-slate-500">· {item.team_name}</span>}</span>
        <span className={'rounded-full border px-2 py-1 text-xs '+
