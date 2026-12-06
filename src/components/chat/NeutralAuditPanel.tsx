@@ -2,6 +2,7 @@
 
 import {useEffect,useMemo,useRef,useState} from 'react'
 import {supabase} from '@/lib/supabase'
+import NeutralIntelligentReport,{type AuditReport} from './NeutralIntelligentReport'
 
 type Case = {
  ticket_id:string; ticket_number:string; analyst_id:string; analyst_name:string; team_name?:string; date:string;
@@ -50,10 +51,22 @@ export default function NeutralAuditPanel({
  const [choices,setChoices]=useState<Record<string,string>>({})
  const [confirmed,setConfirmed]=useState<Record<string,boolean>>({})
  const [readTickets,setReadTickets]=useState<Record<string,boolean>>({})
+ const [manualMode,setManualMode]=useState<Record<string,boolean>>({})
+ const [auditBusy,setAuditBusy]=useState<string|null>(null)
+ const activeAudit=useRef(new Set<string>())
+ const [auditPhase,setAuditPhase]=useState('')
+ const [auditError,setAuditError]=useState('')
+ const [auditReport,setAuditReport]=useState<{report:AuditReport;model?:string;prompt_version?:string}|null>(null)
+ const [manualObservation,setManualObservation]=useState('')
+ const [manualEvidence,setManualEvidence]=useState('')
+ const [manualNotes,setManualNotes]=useState<Array<{id:number;observation:string;evidence:string;created_at:string;author_id:string}>>([])
+ const [reportHistory,setReportHistory]=useState<Array<{id:number;status:string;started_at:string;model?:string;prompt_version?:string;report?:AuditReport}>>([])
+ const [manualStatus,setManualStatus]=useState('')
+ const phaseLabels:Record<string,string>={transcript_retrieved:'Conversa recuperada',participants_identified:'Participantes identificados',analyzing_evidence:'Analisando evidências e responsabilidades',validating_report:'Validando as citações e armazenando o relatório',completed:'Auditoria concluída',failed:'Falha técnica',expired:'Execução interrompida'}
  async function decide(item:Case){
   const choice=choices[item.ticket_id]||''
   const explanation=reason[item.ticket_id]?.trim()||''
-  if(explanation.length<30||!['exclude_system','exclude_external','retain'].includes(choice)){setDecisionError('Escolha uma decisão e escreva pelo menos 30 caracteres explicando a evidência conferida.');return}
+  if(explanation.length<30||!['exclude_system','exclude_external','exclude_mixed','retain'].includes(choice)){setDecisionError('Escolha uma decisão e escreva pelo menos 30 caracteres explicando a evidência conferida.');return}
   const manual=choice.startsWith('exclude_')&&!item.can_exclude
   if(manual&&(!readTickets[item.ticket_id]||!confirmed[item.ticket_id])){setDecisionError('Abra a conversa completa e confirme a leitura antes de registrar a exclusão manual.');return}
   setDecisionBusy(item.ticket_id);setDecisionError('');setDecisionSuccess('')
@@ -81,7 +94,7 @@ export default function NeutralAuditPanel({
    const {data:{session}}=await supabase.auth.getSession()
    if(!session)throw Error('Sua sessão expirou. Entre novamente.')
    const query=new URLSearchParams({ticket_id:item.ticket_id,source_hash:item.source_hash})
-   const response=await fetch('/api/clickdesk/neutral-decision?'+query.toString(),{
+   const response=await fetch('/api/clickdesk/neutral-intelligent?'+query.toString(),{
     cache:'no-store',headers:{Authorization:'Bearer '+session.access_token}
    })
    const body=await response.json()
@@ -89,15 +102,78 @@ export default function NeutralAuditPanel({
    const content=String(body.transcript||'')
    setTranscript(content||'Conversa não disponível na fonte.')
    if(content.length>=100)setReadTickets(values=>({...values,[item.ticket_id]:true}))
+   setManualNotes(body.notes||[])
+   setReportHistory(body.history||[])
   }catch(cause){
    setTranscriptError(cause instanceof Error?cause.message:'Não foi possível abrir a conversa.')
   }finally{setTranscriptLoading(false)}
+ }
+ async function saveManualNote(item:Case){
+  setManualStatus('Salvando observação...')
+  try{
+   const {data:{session}}=await supabase.auth.getSession()
+   if(!session)throw Error('Sessão expirada.')
+   const response=await fetch('/api/clickdesk/neutral-intelligent',{method:'POST',headers:{Authorization:'Bearer '+session.access_token,'Content-Type':'application/json'},body:JSON.stringify({mode:'manual_note',ticket_id:item.ticket_id,source_hash:item.source_hash,observation:manualObservation,evidence:manualEvidence})})
+   const body=await response.json()
+   if(!response.ok||!body.saved)throw Error(body.erro||'Não foi possível salvar.')
+   setManualNotes(values=>[{...body.note,observation:manualObservation,evidence:manualEvidence,author_id:'Você'},...values]);setManualObservation('');setManualEvidence('');setManualStatus('Observação registrada no histórico.')
+  }catch(error){setManualStatus(error instanceof Error?error.message:'Falha ao salvar observação.')}
+ }
+ async function intelligentAudit(item:Case,force=false){
+  if(activeAudit.current.has(item.ticket_id))return
+  activeAudit.current.add(item.ticket_id)
+  setOpenTranscript(item.ticket_id);setTranscript('');setTranscriptError('');setAuditError('');setAuditReport(null);setAuditBusy(item.ticket_id);setAuditPhase('Recuperando a conversa')
+  try{
+   const {data:{session}}=await supabase.auth.getSession()
+   if(!session)throw Error('Sessão expirada.')
+   const query=new URLSearchParams({ticket_id:item.ticket_id,source_hash:item.source_hash})
+   const headers={Authorization:'Bearer '+session.access_token}
+   const get=await fetch('/api/clickdesk/neutral-intelligent?'+query,{headers,cache:'no-store'})
+   const initial=await get.json()
+   if(!get.ok)throw Error(initial.erro||'Conversa indisponível.')
+   setTranscript(initial.transcript)
+   setManualNotes(initial.notes||[])
+   setReportHistory(initial.history||[])
+   setReadTickets(values=>({...values,[item.ticket_id]:true}))
+   if(initial.report&&!force){setAuditReport(initial.report);setAuditPhase('Auditoria concluída · relatório armazenado');return}
+   const post=fetch('/api/clickdesk/neutral-intelligent',{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({ticket_id:item.ticket_id,source_hash:item.source_hash,reprocess:force})})
+   let settled=false
+   void post.finally(()=>{settled=true}).catch(()=>{})
+   for(let attempt=0;attempt<85&&!settled;attempt++){
+    await new Promise(resolve=>setTimeout(resolve,2000))
+    if(settled)break
+    const progress=await fetch('/api/clickdesk/neutral-intelligent?'+query+'&status_only=1',{headers,cache:'no-store'}).catch(()=>null)
+    if(progress?.ok){const state=await progress.json();const phase=state.processing?.phase||state.latest?.phase;if(phase)setAuditPhase(phaseLabels[phase]||phase)}
+   }
+   const response=await post
+   const body=await response.json()
+   if(!response.ok)throw Error(body.erro||'Auditoria não concluída.')
+   if(body.state==='processing'){
+    for(let attempt=0;attempt<60;attempt++){
+     await new Promise(resolve=>setTimeout(resolve,2000))
+     const stateResponse=await fetch('/api/clickdesk/neutral-intelligent?'+query+'&status_only=1',{headers,cache:'no-store'})
+     if(!stateResponse.ok)break
+     const state=await stateResponse.json()
+     if(state.latest?.phase)setAuditPhase(phaseLabels[state.latest.phase]||state.latest.phase)
+     if(state.latest?.status==='completed'&&state.latest?.report){setAuditReport(state.latest);setAuditPhase('Auditoria concluída');return}
+     if(state.latest?.status==='failed')throw Error('A análise da IA falhou. Você pode realizar a auditoria manual.')
+    }
+    throw Error('A auditoria ainda está em processamento. Consulte o ticket novamente em instantes.')
+   }
+   if(body.state==='cached'){
+    const cached=await fetch('/api/clickdesk/neutral-intelligent?'+query,{headers,cache:'no-store'}).then(response=>response.json())
+    if(cached.report){setAuditReport(cached.report);setAuditPhase('Auditoria concluída · relatório armazenado');return}
+   }
+   if(body.report){setAuditReport({report:body.report});setAuditPhase('Auditoria concluída');return}
+   throw Error('Relatório não encontrado; atualize o ticket.')
+  }catch(cause){setAuditError(cause instanceof Error?cause.message:'Auditoria indisponível.');setAuditPhase('Falha técnica · auditoria manual disponível')}
+  finally{activeAudit.current.delete(item.ticket_id);setAuditBusy(null)}
  }
  useEffect(()=>{
   let active=true
   const controller=new AbortController()
   if(lastPeriod.current!==periodKey){
-   lastPeriod.current=periodKey;setData(null);setPage(0);setOpenTranscript(null);setTranscript('');setTranscriptError('');setDecisionSuccess('');setReadTickets({});setConfirmed({})
+   lastPeriod.current=periodKey;setData(null);setPage(0);setOpenTranscript(null);setTranscript('');setTranscriptError('');setDecisionSuccess('');setReadTickets({});setConfirmed({});setAuditReport(null);setAuditPhase('')
   }
   setError('');setLoading(true)
   void(async()=>{
@@ -235,19 +311,25 @@ export default function NeutralAuditPanel({
       <div className="flex flex-wrap items-center justify-between gap-2">
        <div><span className="text-xs text-slate-500">Identificador de origem</span>
         <p className="font-mono text-slate-200">{item.ticket_id}</p></div>
-       <button type="button" className="small-button"
-        onClick={()=>void toggleTranscript(item)}>
-        {openTranscript===item.ticket_id?'Fechar conversa':'Consultar conversa'}
-       </button>
+       <div className="flex flex-wrap gap-2"><button type="button" className="small-button" disabled={auditBusy===item.ticket_id} onClick={()=>void intelligentAudit(item)}>
+        {auditBusy===item.ticket_id?'Auditando...':'Consultar conversa'}</button>
+        <button type="button" className="small-button" onClick={()=>{setManualMode(values=>({...values,[item.ticket_id]:true}));if(openTranscript!==item.ticket_id)void toggleTranscript(item)}}>Auditoria manual · sem IA</button>
+       </div>
       </div>
+      {auditBusy===item.ticket_id&&<p role="status" className="rounded-lg border border-cyan-300/25 p-3 text-xs text-cyan-100">{auditPhase}</p>}
+      {auditError&&openTranscript===item.ticket_id&&<p role="alert" className="text-xs text-amber-100">{auditError} <button type="button" className="small-button ml-2" onClick={()=>void intelligentAudit(item)}>Tentar novamente</button></p>}
       {openTranscript===item.ticket_id&&<div className="rounded-lg border border-white/10 bg-slate-950/60 p-3">
        <p className="mb-2 text-xs text-slate-400">Leitura textual sob permissão da gestão. Anexos não são exibidos aqui.</p>
        {transcriptLoading?<p role="status" className="text-sm text-slate-400">Carregando a conversa...</p>:
         transcriptError?<p role="alert" className="text-sm text-amber-100">{transcriptError}</p>:
         <pre className="max-h-[460px] overflow-auto whitespace-pre-wrap break-words font-sans text-xs leading-6 text-slate-300">{transcript}</pre>}
       </div>}
+      {openTranscript===item.ticket_id&&auditReport&&<><NeutralIntelligentReport report={auditReport.report} model={auditReport.model} version={auditReport.prompt_version} onUseReason={()=>setReason(values=>({...values,[item.ticket_id]:auditReport.report.manager_reason}))}/><button type="button" className="small-button" disabled={auditBusy===item.ticket_id} onClick={()=>void intelligentAudit(item,true)}>Reprocessar auditoria da IA</button></>}
+      {openTranscript===item.ticket_id&&reportHistory.some(entry=>entry.status==='completed')&&<details className="rounded-lg border border-white/10 p-3"><summary className="cursor-pointer">Versões anteriores da auditoria</summary>{reportHistory.filter(entry=>entry.status==='completed'&&entry.report).map(entry=><button type="button" className="small-button m-1" key={entry.id} onClick={()=>setAuditReport({report:entry.report!,model:entry.model,prompt_version:entry.prompt_version})}>#{entry.id} · {new Date(entry.started_at).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'})}</button>)}</details>}
+      {manualMode[item.ticket_id]&&openTranscript===item.ticket_id&&<div className="space-y-2 rounded-lg border border-teal-300/25 p-3 text-xs text-teal-100"><strong>Auditoria manual · sem IA</strong><p>Registre suas observações e evidências. Você pode salvá-las antes de decidir o CSAT.</p><textarea className="form-input w-full" rows={4} maxLength={5000} aria-label="Observações manuais" value={manualObservation} onChange={event=>setManualObservation(event.target.value)} placeholder="Análise da jornada e da atuação do analista"/><textarea className="form-input w-full" rows={2} maxLength={3000} aria-label="Evidências manuais" value={manualEvidence} onChange={event=>setManualEvidence(event.target.value)} placeholder="Trechos, participantes e horários conferidos"/><button type="button" className="small-button" onClick={()=>void saveManualNote(item)}>Salvar observações manuais</button>{manualStatus&&<p role="status">{manualStatus}</p>}</div>}
+      {openTranscript===item.ticket_id&&manualNotes.length>0&&<details className="rounded-lg border border-white/10 p-3"><summary className="cursor-pointer">Histórico de observações manuais ({manualNotes.length})</summary>{manualNotes.map(note=><div key={note.id} className="mt-2 border-t border-white/10 pt-2 text-xs"><strong>{new Date(note.created_at).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'})} · {note.author_id}</strong><p>{note.observation}</p>{note.evidence&&<p>Evidências: {note.evidence}</p>}</div>)}</details>}
       <div><span className="text-xs text-slate-500">Causa identificada</span>
-       <p className="text-slate-200">{item.status==='verified'
+       <p className="text-slate-200">{item.management_decision==='exclude_mixed'?'Fatores mistos sem falha humana relevante':item.status==='verified'
         ?causeLabels[item.cause]||'Causa verificada':'Ainda não existe causa comprovada'}</p></div>
       <div><span className="text-xs text-slate-500">Tratamento no CSAT</span>
        <p className="text-slate-200">{decision(item)}</p></div>
@@ -265,7 +347,7 @@ export default function NeutralAuditPanel({
        <p className="mt-2 text-xs text-slate-400">Leia a conversa completa, inclusive a etapa com a IA e os intervalos entre respostas, antes de decidir. O parecer pode não identificar uma demora humana.</p>
       </div>
       {(item.status==='verified'||item.status==='needs_review')?<>
-       <div><strong className="text-slate-100">Parecer registrado</strong>
+       <div><strong className="text-slate-100">Parecer anterior registrado</strong>
         <p className="mt-1 leading-6 text-slate-300">{item.explanation}</p></div>
        <div><strong className="text-slate-100">Evidências</strong>
         {item.evidence.length?item.evidence.map((quote,index)=>
@@ -284,10 +366,10 @@ export default function NeutralAuditPanel({
        <strong className="text-sm text-cyan-100">{item.management_decision?'Corrigir decisão registrada':'Decisão da gestão após conferir a conversa'}</strong>
        <p className="text-xs text-slate-300">Uma demora de resposta humana mantém a nota no CSAT. É possível corrigir uma decisão anterior; a justificativa e o histórico ficam registrados.</p>
        <select aria-label={'Decisão do ticket '+item.ticket_number} className="form-input w-full" value={choices[item.ticket_id]||''} onChange={event=>setChoices(values=>({...values,[item.ticket_id]:event.target.value}))}>
-        <option value="">Selecione</option><option value="retain">Manter a nota no CSAT</option><option value="exclude_system">Retirar do CSAT ajustado: sistema</option><option value="exclude_external">Retirar do CSAT ajustado: fator externo</option>
+        <option value="">Selecione</option><option value="retain">Manter a nota no CSAT</option><option value="exclude_system">Retirar do CSAT ajustado: sistema</option><option value="exclude_external">Retirar do CSAT ajustado: fator externo</option><option value="exclude_mixed">Retirar do CSAT ajustado: fatores mistos sem falha humana relevante</option>
        </select>
        {!item.can_exclude&&choices[item.ticket_id]?.startsWith('exclude_')&&<div className="space-y-2 rounded-lg border border-amber-300/25 p-3 text-xs text-amber-100">
-        <p>O parecer automático está pendente. Abra “Consultar conversa” e leia a etapa com a IA, o atendimento humano e os horários. Sua justificativa será o parecer manual registrado.</p>
+        <p>Abra a conversa completa e leia a etapa com a IA, o atendimento humano e os horários. A justificativa será registrada como decisão manual da gestão.</p>
         <label className="flex items-start gap-2"><input type="checkbox" checked={confirmed[item.ticket_id]||false} onChange={event=>setConfirmed(values=>({...values,[item.ticket_id]:event.target.checked}))}/><span>Conferi a conversa completa e a causa externa está comprovada, sem demora ou falha humana atribuível.</span></label>
        </div>}
        <textarea aria-label={'Justificativa do ticket '+item.ticket_number} className="form-input w-full" rows={3} maxLength={2000} value={reason[item.ticket_id]||''} onChange={event=>setReason(values=>({...values,[item.ticket_id]:event.target.value}))} placeholder="Descreva o que conferiu na conversa e por que a contribuição humana foi ou não comprovada."/>
@@ -308,3 +390,4 @@ export default function NeutralAuditPanel({
   </section>}
  </div>
 }
+
