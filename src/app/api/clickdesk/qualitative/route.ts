@@ -154,6 +154,7 @@ Identificar sinais qualitativos úteis para gestão e analista, com foco na QUAL
 REGRAS OBRIGATÓRIAS
 - Não invente causa, sentimento, responsabilidade ou comportamento.
 - O CSAT/satisfação registrada não prova sozinho a causa da nota.
+- Faça a leitura do atendimento sem usar a avaliação como premissa; a nota foi omitida deste prompt.
 - Quando a evidência não for suficiente, use "unclear" e confiança "low".
 - Para influência humana, só use improved ou worsened quando o transcript mostrar mudança atribuível à atuação humana.
 - Não deduza intenção, personalidade, capacidade, esforço ou estado emocional interno do atendente.
@@ -180,7 +181,7 @@ REGRAS OBRIGATÓRIAS
 - Uma avaliação positiva ou negativa, sozinha, nunca define o analyst_takeaway.
 - evidence_summary deve ter no máximo 3 itens, em paráfrase curta. Não copie dados pessoais nem trechos longos.
 - A leitura de CX deve ser útil à gestão mesmo quando NÃO existe falha humana comprovada. Não responda só "inconclusivo" ou "sem evidência para feedback": separe observação, hipótese e oportunidade prática.
-- A hipótese da nota negativa deve explicar um possível elo causa → impacto na experiência → nota, sempre rotulado como hipótese quando o cliente não declarou o motivo. Não trate frustração provável como sentimento psicológico comprovado.
+- Ao interpretar a experiência, diferencie o que o cliente declarou do que é hipótese. Não trate frustração provável como sentimento psicológico comprovado.
 - Distinguir: (1) defeito do produto/processo, (2) ação REALMENTE observada do analista, (3) percepção possível do cliente, (4) prática adicional a ser adotada no próximo caso. Não atribua mau humor, má vontade, desinteresse ou falta de empatia sem fala ou conduta inequívoca no transcript.
 - No coaching, aponte UM comportamento específico praticável (p. ex. validar se o cliente conseguiu repetir a emissão, resumir passos ou registrar retorno), explicando efeito esperado. Não afirme que faltou na conversa se não há prova da omissão.
 - Em suggested_phrase dê uma fala pronta, curta, humana e tecnicamente viável em português, sem prometer solução garantida, sem culpar cliente e sem supor uma ação que não ocorreu.
@@ -245,7 +246,7 @@ FORMATO EXATO
   "evidence_summary": [],
   "limitations": [],
   "cx_coaching": {
-    "negative_rating_hypothesis": "Hipótese objetiva para a avaliação recebida: se positiva, descreva o que pode ter contribuído para a satisfação; se negativa, o que pode ter causado insatisfação. Nunca trate uma nota positiva como negativa. Distinga motivo declarado de motivo não comprovado.",
+    "negative_rating_hypothesis": "Hipótese sobre a experiência observada na conversa, sem presumir se a nota do cliente foi positiva ou negativa. Distinga motivo declarado de interpretação.",
     "customer_experience_impact": "Impacto possível da ocorrência na percepção do cliente; só atribua emoção expressa na conversa.",
     "observable_analyst_behavior": "O que o analista efetivamente fez ou disse, sem julgamento de caráter.",
     "practice_to_improve": "Um procedimento de CX prático e específico para atendimento semelhante, sem presumir que tenha faltado neste.",
@@ -272,7 +273,7 @@ FORMATO EXATO
 CONTEXTO OPERACIONAL
 Área: ${input.area ?? 'não identificada'}
 Data: ${input.occurredDate ?? 'não identificada'}
-Satisfação registrada: ${input.satisfaction ?? 'sem avaliação'}
+Nota do cliente omitida durante a leitura qualitativa para evitar antecipar o julgamento.
 
 TRANSCRIPT REDIGIDO
 ${input.transcript}
@@ -947,5 +948,9 @@ export async function GET(request:Request){return handle(async()=>{
  const status=qualitativeDisplayStatus(cached.data,ledger.data,access.isManagement)
  if(status==='unavailable'||!cached.data)return json({ticket_id:ticketId,available:false,display_status:'unavailable',message:'A leitura deste atendimento ainda não está disponível. Nenhuma nova análise foi iniciada.'})
  const c=cached.data
- return json({source:'clickdesk_qualitative_cache',cached:true,available:true,display_status:status,ticket_id:ticketId,analyst_id:c.analyst_id,occurred_date:c.occurred_date,area:c.area,satisfaction_label:c.satisfaction_label,transcript_characters_analyzed:c.transcript_characters,model:c.model,analyzed_at:c.updated_at,validation_status:c.validation_status,validated_at:c.validated_at,analysis:normalizeQualitativeAnalysis(c.analysis,c.satisfaction_label)})
+ const ratingQuery=String(c.occurred_date).startsWith('2026-11-')
+  ?access.admin.from('clickdesk_official_period_votes').select('original_label').eq('ticket_id',ticketId).eq('period_start','2026-11-01').eq('period_end','2026-11-30').maybeSingle()
+  :access.admin.from('clickdesk_event_ratings').select('original_label').eq('ticket_id',ticketId).maybeSingle()
+ const rating=await ratingQuery
+ return json({source:'clickdesk_qualitative_cache',cached:true,available:true,display_status:status,ticket_id:ticketId,analyst_id:c.analyst_id,occurred_date:c.occurred_date,area:c.area,satisfaction_label:c.satisfaction_label,original_label:rating.error?null:rating.data?.original_label??null,transcript_characters_analyzed:c.transcript_characters,model:c.model,analyzed_at:c.updated_at,validation_status:c.validation_status,validated_at:c.validated_at,analysis:normalizeQualitativeAnalysis(c.analysis,c.satisfaction_label)})
 })}
