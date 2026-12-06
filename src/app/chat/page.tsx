@@ -18,6 +18,7 @@ import { sumChatVoteRows } from '@/lib/clickdesk-csat'
 import ChatTimeFilter from '@/components/chat/ChatTimeFilter'
 import ChatNeutralReviews from '@/components/chat/ChatNeutralReviews'
 import NeutralAuditPanel from '@/components/chat/NeutralAuditPanel'
+import RatingStars,{scoreFromOriginalLabel} from '@/components/chat/RatingStars'
 import AnalystReviews from '@/components/chat/AnalystReviews'
 import ChatAccessManagement from '@/components/chat/ChatAccessManagement'
 import AnalystAccountActions from '@/components/chat/AnalystAccountActions'
@@ -548,6 +549,7 @@ type ClickDeskDailyTicket = {
   occurred_at: string
   area: string
   satisfaction_label: string | null
+  original_label?: string | null
   journey_status: string | null
   timestamp_source: string | null
 }
@@ -684,6 +686,8 @@ type ClickDeskOperation360Synthesis = {
 }
 
 type ClickDeskOperation360 = {
+  rating_distribution?: Array<{ticket_id:string;ticket_number:string;original_label:string;analyst_id:string}>
+  individual_patterns?: Array<{analyst_id:string;analyst_name:string;maintain:string[];develop:string[]}>
   background?: {
     counts: { pending: number; processing: number; failed: number; done: number }
     health: { status: string; last_started_at: string | null; last_finished_at: string | null; error_code: string | null } | null
@@ -788,6 +792,7 @@ type ClickDeskQualitativeResponse = {
   occurred_date?: string | null
   area?: string | null
   satisfaction_label?: string | null
+  original_label?: string | null
   transcript_characters_analyzed?: number
   model?: string
   cached?: boolean
@@ -1232,6 +1237,7 @@ function QualitativeAnalysisCard({
             {result.cached ? 'Análise já preservada' : 'Análise gerada agora'}
             {result.analyzed_at ? ` · ${formatDateTime(result.analyzed_at)}` : ''}
           </p>
+          {result.original_label&&<div className="mt-2"><RatingStars label={result.original_label}/></div>}
           {result.validation_status && (
             <span
               className={`mt-2 inline-flex rounded-md px-2 py-1 text-[11px] font-semibold ${
@@ -1453,7 +1459,7 @@ function QualitativeAnalysisCard({
       <div className="mt-3 space-y-3 rounded-lg border border-cyan-300/15 bg-cyan-300/[0.04] p-4 text-sm">
         <p className="text-xs font-bold uppercase tracking-[0.12em] text-cyan-200">Coaching de experiência do cliente · causa e efeito</p>
         <div>
-          <strong className="text-slate-100">{result.satisfaction_label === 'positive' ? 'O que pode explicar a avaliação positiva?' : 'Por que a nota pode ter sido negativa?'}</strong>
+          <strong className="text-slate-100">O que a conversa mostra sobre a experiência?</strong>
           <p className="mt-1 leading-6 text-slate-300">{result.analysis.cx_coaching.negative_rating_hypothesis}</p>
         </div>
         <div>
@@ -1752,7 +1758,7 @@ function ManagementDailyFeedback({
           {(tickets.tickets ?? []).map(ticket => (
             <div key={ticket.ticket_id} className="rounded-lg border border-white/10 p-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <strong>Ticket #{ticket.ticket_id} · {ticket.satisfaction_label === 'positive' ? 'Positiva' : ticket.satisfaction_label === 'negative' ? 'Negativa' : 'Sem avaliação'}</strong>
+                <strong>Ticket #{ticket.ticket_id} · <RatingStars label={ticket.original_label}/></strong>
                 {(ticket.satisfaction_label === 'positive' || ticket.satisfaction_label === 'negative') && (
                   <button type="button" className="small-button" disabled={Boolean(busyTicket)}
                     onClick={() => void analyze(ticket.ticket_id)}>
@@ -2388,13 +2394,6 @@ function ChatAnalystPortal({
                     minute: '2-digit',
                     timeZone: 'America/Sao_Paulo',
                   }).format(new Date(ticket.occurred_at))
-                  const satisfaction =
-                    ticket.satisfaction_label === 'positive'
-                      ? 'Positiva'
-                      : ticket.satisfaction_label === 'negative'
-                        ? 'Negativa'
-                        : 'Sem avaliação'
-
                   const qualitativeResult = qualitativeByTicket[ticket.ticket_id]
                   const qualitativeLoading = qualitativeLoadingTicketId === ticket.ticket_id
                   const qualitativeOpen = openQualitativeTicketId === ticket.ticket_id
@@ -2411,15 +2410,7 @@ function ChatAnalystPortal({
                           <p className="mt-1 text-xs text-slate-500">{ticket.area}</p>
                         </div>
                         <span className="text-sm tabular-nums text-slate-400">{time}</span>
-                        <span className={`rounded-md px-2 py-1 text-xs font-semibold ${
-                          satisfaction === 'Positiva'
-                            ? 'bg-emerald-400/10 text-emerald-200'
-                            : satisfaction === 'Negativa'
-                              ? 'bg-amber-300/10 text-amber-100'
-                              : 'bg-white/5 text-slate-400'
-                        }`}>
-                          {satisfaction}
-                        </span>
+                        <span className="rounded-md bg-white/5 px-2 py-1 text-xs font-semibold"><RatingStars label={ticket.original_label}/></span>
                         {evaluated ? (
                           QUALITATIVE_ANALYSIS_ENABLED_FOR_ANALYSTS ? (
                             <button
@@ -2762,6 +2753,7 @@ function ChatModuleDashboard({
   const operation360RequestSequence = useRef(0)
   const [clickDeskOperation360Message, setClickDeskOperation360Message] = useState('')
   const [clickDeskOperation360EvidenceTicketId, setClickDeskOperation360EvidenceTicketId] = useState('')
+  const [operation360RatingScore,setOperation360RatingScore]=useState<number|null>(null)
   const [clickDeskOperation360EvidenceLoading, setClickDeskOperation360EvidenceLoading] = useState(false)
   const [clickDeskOperation360Evidence, setClickDeskOperation360Evidence] = useState<ClickDeskQualitativeResponse | null>(null)
   const [chatQualitativeFocusAnalystId, setChatQualitativeFocusAnalystId] = useState('')
@@ -3621,13 +3613,8 @@ function ChatModuleDashboard({
         return
       }
 
-      const response = await fetch('/api/clickdesk/qualitative', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${session.access_token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ ticket_id: ticketId }),
+      const response = await fetch('/api/clickdesk/qualitative?ticket_id='+encodeURIComponent(ticketId), {
+        headers: {Authorization: `Bearer ${session.access_token}`},cache:'no-store',
       })
       const data = (await response.json()) as ClickDeskQualitativeResponse
       const rawError = data.error || data.erro
@@ -3639,6 +3626,7 @@ function ChatModuleDashboard({
 
       setClickDeskOperation360Evidence(data)
       window.setTimeout(() => {
+        document.getElementById('operation360-pattern-details')?.setAttribute('open','')
         document
           .getElementById('operation360-evidence')
           ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
@@ -7554,7 +7542,7 @@ function ChatModuleDashboard({
                 </p>
               </div>
             )}
-            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
               <MetricCard
                 label="Tickets com autoria confirmada"
                 value={formatChatCount(operation360Totals?.attendances ?? 0)}
@@ -7568,25 +7556,25 @@ function ChatModuleDashboard({
                 }
               />
               <MetricCard
-                label="CSAT da amostra"
-                value={
-                  operation360Totals?.csat === null || operation360Totals?.csat === undefined
-                    ? '—'
-                    : formatChatPercent(operation360Totals.csat)
-                }
-                tone={(operation360Totals?.csat ?? 0) >= 90 ? 'success' : (operation360Totals?.csat ?? 0) >= 85 ? 'warning' : 'danger'}
-              />
-              <MetricCard
-                label="Positivas na amostra"
+                label="Notas 4 e 5 na amostra"
                 value={formatChatCount(operation360Totals?.positive ?? 0)}
                 tone="success"
               />
               <MetricCard
-                label="Negativas na amostra"
+                label="Notas 1 a 3 na amostra"
                 value={formatChatCount(operation360Totals?.negative ?? 0)}
                 tone={(operation360Totals?.negative ?? 0) > 0 ? 'warning' : 'success'}
               />
             </div>
+
+            <div className="rounded-xl border border-white/10 bg-slate-950/30 p-4">
+              <h3 className="text-sm font-semibold">Distribuição das notas originais · Visão 360º</h3>
+              <p className="mt-1 text-xs text-slate-400">Selecione uma nota para consultar os tickets do inventário oficial. O ajuste do CSAT não altera as estrelas.</p>
+              {(clickDeskOperation360?.rating_distribution?.length??0)===0?<p className="mt-3 text-xs text-amber-100">Inventário de notas individuais ainda indisponível neste recorte.</p>:<div className="mt-3 flex flex-wrap gap-2">{[1,2,3,4,5].map(score=><button key={score} type="button" className={`rounded-lg border px-3 py-2 ${operation360RatingScore===score?'border-cyan-300/60 bg-cyan-300/10':'border-white/10'}`} aria-pressed={operation360RatingScore===score} onClick={()=>setOperation360RatingScore(current=>current===score?null:score)}><RatingStars score={score}/><span className="ml-2 text-xs text-slate-300">{clickDeskOperation360?.rating_distribution?.filter(row=>scoreFromOriginalLabel(row.original_label)===score).length??0}</span></button>)}</div>}
+              {operation360RatingScore&&<div className="mt-3 flex flex-wrap gap-2" role="region" aria-label={`Tickets nota ${operation360RatingScore}`}>{(clickDeskOperation360?.rating_distribution??[]).filter(row=>scoreFromOriginalLabel(row.original_label)===operation360RatingScore).slice(0,50).map(row=><button type="button" className="small-button" key={row.ticket_id} onClick={()=>void handleOpenOperation360Evidence(row.ticket_id)}>#{row.ticket_number}</button>)}{(clickDeskOperation360?.rating_distribution??[]).filter(row=>scoreFromOriginalLabel(row.original_label)===operation360RatingScore).length>50&&<span className="text-xs text-slate-400">Primeiros 50 tickets exibidos neste recorte.</span>}</div>}
+            </div>
+
+            <details className="rounded-xl border border-white/10 bg-slate-950/30 p-4"><summary className="cursor-pointer font-semibold">Competências por analista · manter e desenvolver</summary><p className="mt-2 text-xs text-slate-400">Somente leituras qualitativas com autoria confirmada. Abra um ticket para examinar a evidência antes de usar no feedback.</p><div className="mt-3 grid gap-2 md:grid-cols-2">{(clickDeskOperation360?.individual_patterns??[]).map(person=><div key={person.analyst_id} className="rounded-lg border border-white/10 p-3 text-sm"><strong>{person.analyst_name}</strong><p className="mt-1">Manter: {person.maintain.length} · Desenvolver: {person.develop.length}</p><div className="mt-2 flex flex-wrap gap-1">{[...person.maintain,...person.develop].slice(0,12).map(id=><button key={id} type="button" className="small-button" onClick={()=>void handleOpenOperation360Evidence(id)}>#{id}</button>)}</div></div>)}</div></details>
 
             <div className="rounded-xl border border-violet-300/20 bg-violet-300/5 p-4">
               <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
@@ -7760,7 +7748,7 @@ function ChatModuleDashboard({
               </div>
             </div>
 
-            <details className="rounded-xl border border-white/10 bg-slate-950/25 p-4">
+            <details id="operation360-pattern-details" className="rounded-xl border border-white/10 bg-slate-950/25 p-4">
               <summary className="cursor-pointer list-none">
                 <span className="text-sm font-semibold text-slate-200">Ver detalhes, padrões e evidências</span>
                 <span className="ml-2 text-xs text-slate-500">
@@ -8495,7 +8483,7 @@ function ChatModuleDashboard({
                             <div>
                               <strong className="text-sm text-slate-100">{item.analyst_name}</strong>
                               <p className="mt-1 text-xs text-slate-500">
-                                Ticket #{item.ticket_id} · {item.satisfaction_label === 'negative' ? 'avaliação negativa' : 'avaliação positiva'}
+                                Ticket #{item.ticket_id} · <RatingStars label={clickDeskOperation360?.rating_distribution?.find(vote=>vote.ticket_id===item.ticket_id)?.original_label}/>
                               </p>
                             </div>
 

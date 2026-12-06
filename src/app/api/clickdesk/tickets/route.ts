@@ -72,6 +72,17 @@ async function officialGET(request: Request) {
       readFinalLedger(admin, { start: date, end: date, analystId }),
       readLedgerCoverageForAccess(admin, access.isManagement, {start:date,end:date}),
     ])
+    const originalLabels=new Map<string,string>()
+    for(let offset=0;offset<rows.length;offset+=200){
+      const ids=rows.slice(offset,offset+200).map(row=>row.ticket_id)
+      if(!ids.length)continue
+      const source=date.startsWith('2026-11-')
+        ?admin.from('clickdesk_official_period_votes').select('ticket_id,original_label').eq('period_start','2026-11-01').eq('period_end','2026-11-30').in('ticket_id',ids)
+        :admin.from('clickdesk_event_ratings').select('ticket_id,original_label').in('ticket_id',ids)
+      const ratings=await source
+      if(ratings.error)throw new ApiError(503,'Notas originais indisponíveis.')
+      for(const item of ratings.data??[])originalLabels.set(item.ticket_id,item.original_label)
+    }
 
     return json({
       source: 'clickdesk_final_ticket_ledger',
@@ -87,6 +98,7 @@ async function officialGET(request: Request) {
         occurred_at: row.last_public_at,
         area: row.area,
         satisfaction_label: row.satisfaction_label,
+        original_label: originalLabels.get(row.ticket_id)??null,
         journey_status: 'human_answer_confirmed',
         timestamp_source: 'last_public_human_answer',
         final_message_id: row.last_public_message_id,

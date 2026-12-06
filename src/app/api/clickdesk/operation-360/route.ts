@@ -92,10 +92,8 @@ async function loadAttendances(
     throw new ApiError(503, 'Cadastro dos analistas indisponível para o 360º.')
   }
   const names = new Map((analystsResult.data ?? []).map(item => [item.id, item.name]))
-  // O retrato operacional considera somente os analistas ativos.
-  // Tickets de ex-integrantes permanecem preservados no banco para auditoria.
-  const activeIds = new Set((analystsResult.data ?? []).filter(item => item.active).map(item => item.id))
-  return ledger.filter(row => activeIds.has(row.analyst_id)).map(row => {
+  // A competência histórica mantém quem estava na operação, inclusive desligamentos posteriores.
+  return ledger.map(row => {
     const name = names.get(row.analyst_id)
     if (!name) throw new ApiError(503, 'Titular verificado ausente do cadastro.')
     return {
@@ -150,6 +148,16 @@ async function officialGET(request: Request) {
     }
 
     const filters = parseFilters(request)
+    const ratingDistribution:Array<{ticket_id:string;ticket_number:string;original_label:string;analyst_id:string}>=[]
+    for(let offset=0;offset<10000;offset+=500){
+      let query=access.admin.from('clickdesk_official_period_votes').select('ticket_id,ticket_number,original_label,analyst_id')
+        .eq('period_start',filters.start).eq('period_end',filters.end).order('ticket_id').range(offset,offset+499)
+      if(filters.teamId)query=query.eq('team_id',filters.teamId)
+      const votes=await query
+      if(votes.error)throw new ApiError(503,'Distribuição das notas originais indisponível.')
+      ratingDistribution.push(...(votes.data??[]))
+      if((votes.data?.length??0)<500)break
+    }
     const attendances = await loadAttendances(access.admin, filters)
     const currentOwner = new Map(attendances.map(row => [row.clickdesk_ticket_id, row]))
     const analyses = (await loadAnalyses(access.admin, filters)).filter(row => {
@@ -199,6 +207,15 @@ async function officialGET(request: Request) {
       ...row,
       analysis: normalizeQualitativeAnalysis(row.analysis),
     }))
+    const individualPatterns=new Map<string,{analyst_id:string;analyst_name:string;maintain:string[];develop:string[]}>()
+    for(const row of normalizedCurrentAnalyses){
+      const owner=currentOwner.get(row.clickdesk_ticket_id)
+      if(!owner?.analyst_id)continue
+      const item=individualPatterns.get(owner.analyst_id)??{analyst_id:owner.analyst_id,analyst_name:owner.assignee_name,maintain:[] as string[],develop:[] as string[]}
+      const kind=row.analysis.analyst_takeaway.kind
+      if(kind==='maintain'||kind==='develop')item[kind].push(row.clickdesk_ticket_id)
+      individualPatterns.set(owner.analyst_id,item)
+    }
     const preliminaryPatterns = buildOperation360Analysis(normalizedCurrentAnalyses, 'analyzed')
     const validatedPatterns = buildOperation360Analysis(normalizedCurrentAnalyses, 'approved')
     const preliminarySynthesis = buildOperation360Synthesis({
@@ -217,6 +234,8 @@ async function officialGET(request: Request) {
       background: workerStatus.error ? null : workerStatus.data,
       period: { start: filters.start, end: filters.end },
       scope: { team_id: filters.teamId },
+      rating_distribution: ratingDistribution,
+      individual_patterns:[...individualPatterns.values()].sort((a,b)=>a.analyst_name.localeCompare(b.analyst_name,'pt-BR')),
       source_coverage: {
         status: ledgerCoverage.complete ? 'complete' : 'audit_sample_only',
         verified_at: ledgerCoverage.verified_at,

@@ -3,6 +3,7 @@
 import {useEffect,useState,type ReactNode} from 'react'
 import {supabase} from '@/lib/supabase'
 import {qualitativeReviewReadiness} from '@/lib/qualitative-display'
+import RatingStars,{scoreFromOriginalLabel} from './RatingStars'
 
 type Item={ticket_id:string;ticket_number:string;rated_at:string;sentiment:string;original_label:string;can_analyze:boolean;analysis_available?:boolean;analysis_status?:string}
 type Data={items:Item[];totals:{total:number;positive:number;negative:number}}
@@ -73,7 +74,7 @@ export default function AnalystReviews({start,end,analystId,onAnalyze,loadingTic
     return()=>{cancelled=true}
   },[open,start,end,analystId])
 
-  const filtered=(data?.items??[]).filter(item=>filter==='all'||item.sentiment===filter)
+  const filtered=(data?.items??[]).filter(item=>filter==='all'||item.sentiment===filter||filter.startsWith('score:')&&scoreFromOriginalLabel(item.original_label)===Number(filter.slice(6)))
   const readiness=qualitativeReviewReadiness(data?.items??[])
   return <section className="panel" aria-label="Minhas avaliações">
     <div className="flex flex-wrap items-center justify-between gap-3">
@@ -90,9 +91,12 @@ export default function AnalystReviews({start,end,analystId,onAnalyze,loadingTic
       <div className="mt-4 flex flex-wrap gap-2" role="group" aria-label="Filtrar avaliações">
         {[['all','Todas',data.totals.total],['positive','Boas',data.totals.positive],['negative','Ruins',data.totals.negative]].map(([value,label,count])=><button key={value} type="button" aria-pressed={filter===value} onClick={()=>{setFilter(String(value));setPage(0);setOpen(null)}} className={`rounded-lg border px-4 py-2 text-sm ${filter===value?'border-cyan-300/50 bg-cyan-300/10 text-cyan-100':'border-white/10 text-slate-300'}`}>{label} <strong>{count}</strong></button>)}
       </div>
+      <div className="mt-2 flex flex-wrap gap-2" role="group" aria-label="Distribuição das notas originais">
+       {[1,2,3,4,5].map(score=><button key={score} type="button" aria-pressed={filter==='score:'+score} onClick={()=>{setFilter('score:'+score);setPage(0);setOpen(null)}} className={`rounded-lg border px-2 py-2 ${filter==='score:'+score?'border-cyan-300/60 bg-cyan-300/10':'border-white/10'}`}><RatingStars score={score}/><span className="ml-2 text-xs text-slate-300">{data.items.filter(item=>scoreFromOriginalLabel(item.original_label)===score).length}</span></button>)}
+      </div>
       <p className="mt-2 text-xs text-slate-500">Ruins incluem neutros. A nota original permanece aqui mesmo quando há ajuste no CSAT.</p>
       {!filtered.length?<p className="mt-4 text-sm text-slate-400">Nenhuma avaliação neste filtro.</p>:<div className="mt-4 space-y-3">{filtered.slice(page*20,page*20+20).map(item=><div key={item.ticket_id} className="rounded-lg border border-white/10 bg-slate-950/35 p-3">
-        <div className="flex flex-wrap items-center justify-between gap-3"><div><strong>#{item.ticket_number}</strong><span className={`ml-3 text-xs ${item.sentiment==='positive'?'text-emerald-200':'text-amber-100'}`}>{item.sentiment==='positive'?'Boa':'Ruim'} · {item.original_label}</span><p className="mt-1 text-xs text-slate-500">{new Date(item.rated_at).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'})}</p></div>
+        <div className="flex flex-wrap items-center justify-between gap-3"><div><strong>#{item.ticket_number}</strong><span className="ml-3"><RatingStars label={item.original_label}/></span><p className="mt-1 text-xs text-slate-500">{new Date(item.rated_at).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'})}</p></div>
         <div className="flex flex-wrap gap-2"><button type="button" className="small-button" aria-expanded={open===item.ticket_id} onClick={()=>{setConversation('');setOpening(true);setOpen(value=>value===item.ticket_id?null:item.ticket_id)}}>{open===item.ticket_id?'Fechar conversa':'Abrir ticket'}</button><button type="button" className="small-button" disabled={!item.can_analyze||!item.analysis_available||Boolean(loadingTicketId)} onClick={()=>onAnalyze(item.ticket_id)}>{loadingTicketId===item.ticket_id?'Carregando leitura...':'Abrir leitura 360º'}</button></div></div>
         {!item.can_analyze&&<p className="mt-2 text-xs text-slate-500">A análise aguarda a conferência de autoria deste ticket.</p>}
         {item.can_analyze&&!item.analysis_available&&<p className="mt-2 text-xs text-slate-500">Autoria conferida; leitura ainda não disponível. Este estado não confirma que a análise esteja na fila. Abrir esta lista não inicia uma nova análise.</p>}

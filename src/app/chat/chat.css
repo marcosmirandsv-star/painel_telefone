@@ -3960,3 +3960,17 @@
  .chat-production-shell .verified-daily-bars {gap:4px;}
  .chat-production-shell .verified-daily-day {width:26px;min-width:26px;}
 }
+/* Original client rating is shown consistently; CSAT adjustments do not alter stars. */
+.rating-stars {font-size:1.05rem;line-height:1;white-space:nowrap;font-weight:700}
+.rating-stars-red .rating-star-filled {color:#fca5a5}
+.rating-stars-amber .rating-star-filled {color:#fbbf24}
+.rating-stars-green .rating-star-filled {color:#86efac}
+.rating-stars .rating-star-empty {color:#94a3b8}
+:root[data-theme="light"] .rating-stars-red .rating-star-filled {color:#b91c1c}
+:root[data-theme="light"] .rating-stars-amber .rating-star-filled {color:#92400e}
+:root[data-theme="light"] .rating-stars-green .rating-star-filled {color:#166534}
+:root[data-theme="light"] .rating-stars .rating-star-empty {color:#64748b}
+:root[data-theme="light"] .chat-production-shell .rating-stars-red .rating-star-filled {color:#fca5a5}
+:root[data-theme="light"] .chat-production-shell .rating-stars-amber .rating-star-filled {color:#fbbf24}
+:root[data-theme="light"] .chat-production-shell .rating-stars-green .rating-star-filled {color:#86efac}
+:root[data-theme="light"] .chat-production-shell .rating-stars .rating-star-empty {color:#94a3b8}

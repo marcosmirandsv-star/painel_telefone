@@ -1,6 +1,7 @@
 'use client'
 import {useEffect,useState} from 'react'
 import {supabase} from '@/lib/supabase'
+import RatingStars from './RatingStars'
 type Result={summary:{total:number;human:number;external:number;pending:number;excluded:number};alerts:Array<{kind:string;message:string;tickets:string[]}>;items:Array<{ticket_id:string;ticket_number:string;analyst_name:string;date:string;cause:string;status:string;excluded:boolean;explanation:string;evidence:string[]}>}
 const labels:Record<string,string>={human:'Atendimento humano',mixed:'Humano e outros fatores',system:'Sistema',other_external:'Outro fator externo',inconclusive:'Em revisão'}
 export default function ChatNeutralReviews({start,end,analystId,teamId}:{start:string;end:string;analystId?:string|null;teamId?:string|null}){
@@ -25,7 +26,7 @@ export default function ChatNeutralReviews({start,end,analystId,teamId}:{start:s
    <p className="mt-3 text-xs leading-5 text-slate-400">Falha humana ou causa mista permanece negativa. Fator externo comprovado sai apenas do CSAT ajustado e continua nas avaliações recebidas. Casos em revisão não geram exclusão automática.</p>
    {error&&<p role="status" className="mt-3 text-amber-200">{error}</p>}
    {!data&&!error&&<p className="mt-3 text-slate-400">Consultando revisões...</p>}
-   {data?.items.map(item=><details key={item.ticket_id} className="mt-3 border-t border-white/10 pt-3"><summary className="cursor-pointer text-slate-200">#{item.ticket_number} · {item.analyst_name} · {labels[item.cause]??'Em revisão'}{item.excluded?' · excluído do CSAT ajustado':''}</summary><p className="mt-2 text-slate-400">{item.explanation}</p>{item.evidence.map((quote,index)=><blockquote key={index} className="mt-2 border-l border-cyan-300/30 pl-3 text-xs text-slate-400">{quote}</blockquote>)}</details>)}
+   {data?.items.map(item=><details key={item.ticket_id} className="mt-3 border-t border-white/10 pt-3"><summary className="cursor-pointer text-slate-200"><RatingStars score={3}/> · #{item.ticket_number} · {item.analyst_name} · {labels[item.cause]??'Em revisão'}{item.excluded?' · excluído do CSAT ajustado':''}</summary><p className="mt-2 text-slate-400">{item.explanation}</p>{item.evidence.map((quote,index)=><blockquote key={index} className="mt-2 border-l border-cyan-300/30 pl-3 text-xs text-slate-400">{quote}</blockquote>)}</details>)}
    {data?.summary.total===0&&<p className="mt-3 text-slate-400">Nenhuma avaliação identificada como neutra neste recorte.</p>}
   </details>
  </div>
