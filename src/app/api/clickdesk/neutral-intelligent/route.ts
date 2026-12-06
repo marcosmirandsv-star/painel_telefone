@@ -35,6 +35,11 @@ async function context(request:Request,ticket:unknown,sourceHash:unknown){
  if(rating.error)throw new ApiError(503,'Avaliação indisponível.')
  if(!rating.data||rating.data.source_hash!==sourceHash||rating.data.original_label!=='Neutro'||rating.data.sentiment!=='negative'
   ||rating.data.rated_at<'2026-11-01T03:00:00Z'||rating.data.rated_at>='2026-12-01T03:00:00Z')throw new ApiError(409,'Avaliação alterada ou fora de novembro. Atualize a auditoria.')
+ const vote=await admin.from('clickdesk_official_period_votes').select('ticket_id,original_label,source_hash,analyst_id')
+  .eq('ticket_id',ticket).eq('period_start','2026-11-01').eq('period_end','2026-11-30').maybeSingle()
+ if(vote.error)throw new ApiError(503,'Inventário oficial indisponível.')
+ if(!vote.data||vote.data.original_label!=='Neutro'||vote.data.source_hash!==sourceHash||vote.data.analyst_id!==rating.data.analyst_id)
+  throw new ApiError(409,'Ticket não consta como neutro na avaliação oficial atual. Atualize a auditoria.')
  const analyst=await admin.from('chat_analysts').select('name').eq('id',rating.data.analyst_id).maybeSingle()
  if(analyst.error||!analyst.data?.name)throw new ApiError(503,'Analista avaliado não identificado.')
  return {admin,rating:rating.data,analyst:analyst.data.name,reviewer:access.userId}
