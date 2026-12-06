@@ -88,6 +88,7 @@ export default function NeutralAuditPanel({
   if(openTranscript===item.ticket_id){setOpenTranscript(null);return}
   setOpenTranscript(item.ticket_id)
   setTranscript('')
+  setAuditReport(null);setReportHistory([]);setManualNotes([]);setManualStatus('')
   setTranscriptError('')
   setTranscriptLoading(true)
   try {
