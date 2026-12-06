@@ -1,0 +1,129 @@
+import {ApiError,authorizeClickDeskSessionClient,handle,json} from '@/lib/chat-integration-server'
+import {isChatProductionEnabled} from '@/lib/chat-production-gate'
+import {productionReadAdmin} from '@/lib/clickdesk-final-owner-server'
+import {extractTranscriptText} from '@/lib/clickdesk-qualitative'
+import {NEUTRAL_AUDIT_PROMPT_VERSION,auditPrompt,hashTranscript,validateAudit} from '@/lib/neutral-intelligent-audit'
+
+export const runtime='nodejs'
+export const maxDuration=300
+const idPattern=/^\d{1,20}$/
+const hashPattern=/^[a-f0-9]{64}$/i
+
+async function source(ticket:string){
+ const key=process.env.CLICKDESK_API_KEY?.trim(),account=process.env.CLICKDESK_ACCOUNT_ID?.trim()
+ if(!key||!account)throw new ApiError(503,'ClickDesk indisponível para auditoria.')
+ for(const suffix of ['/transcript','']){
+  const response=await fetch('https://api.desk.click.app/api/v1/tickets/'+encodeURIComponent(ticket)+suffix,{
+   headers:{Authorization:'Bearer '+key,'X-Account-Id':account,Accept:'application/json'},cache:'no-store',signal:AbortSignal.timeout(25000),
+  }).catch(()=>null)
+  if(!response?.ok)continue
+  const body=await response.text().catch(()=>'')
+  let payload:unknown=null
+  try{payload=JSON.parse(body)}catch{if(response.headers.get('content-type')?.includes('text/plain'))payload=body}
+  const transcript=payload?extractTranscriptText(payload):''
+  if(transcript.trim().length>=100)return transcript
+ }
+ throw new ApiError(503,'O ClickDesk não retornou uma transcrição textual utilizável.')
+}
+async function context(request:Request,ticket:unknown,sourceHash:unknown){
+ if(!isChatProductionEnabled())throw new ApiError(404,'Auditoria indisponível.')
+ const access=await authorizeClickDeskSessionClient(request)
+ if(!access.isManagement)throw new ApiError(403,'Auditoria reservada à gestão.')
+ if(typeof ticket!=='string'||!idPattern.test(ticket)||typeof sourceHash!=='string'||!hashPattern.test(sourceHash))throw new ApiError(400,'Ticket inválido.')
+ const admin=productionReadAdmin()
+ const rating=await admin.from('clickdesk_event_ratings').select('ticket_id,analyst_id,source_hash,original_label,sentiment,rated_at').eq('ticket_id',ticket).maybeSingle()
+ if(rating.error)throw new ApiError(503,'Avaliação indisponível.')
+ if(!rating.data||rating.data.source_hash!==sourceHash||rating.data.original_label!=='Neutro'||rating.data.sentiment!=='negative'
+  ||rating.data.rated_at<'2026-11-01T03:00:00Z'||rating.data.rated_at>='2026-12-01T03:00:00Z')throw new ApiError(409,'Avaliação alterada ou fora de novembro. Atualize a auditoria.')
+ const analyst=await admin.from('chat_analysts').select('name').eq('id',rating.data.analyst_id).maybeSingle()
+ if(analyst.error||!analyst.data?.name)throw new ApiError(503,'Analista avaliado não identificado.')
+ return {admin,rating:rating.data,analyst:analyst.data.name,reviewer:access.userId}
+}
+async function latest(admin:ReturnType<typeof productionReadAdmin>,ticket:string){
+ const rows=await admin.from('clickdesk_neutral_audit_reports').select('id,status,phase,prompt_version,model,report,error_code,transcript_hash,source_hash,started_at,finished_at,requested_by')
+  .eq('ticket_id',ticket).order('id',{ascending:false}).limit(12)
+ if(rows.error)throw new ApiError(503,'Relatórios indisponíveis.')
+ return rows.data??[]
+}
+
+export async function GET(request:Request){return handle(async()=>{
+ const params=new URL(request.url).searchParams
+ if(params.size!==2&&!(params.size===3&&params.get('status_only')==='1'))throw new ApiError(400,'Parâmetros inválidos.')
+ const ticket=params.get('ticket_id'),hash=params.get('source_hash')
+ const c=await context(request,ticket,hash)
+ if(params.get('status_only')==='1'){
+  const history=await latest(c.admin,ticket!)
+  return json({processing:history.find(row=>row.status==='processing')??null,latest:history[0]??null})
+ }
+ const transcript=await source(ticket!)
+ const transcriptHash=hashTranscript(transcript)
+ const history=await latest(c.admin,ticket!)
+ const notes=await c.admin.from('clickdesk_neutral_manual_notes').select('id,observation,evidence,author_id,created_at,report_id').eq('ticket_id',ticket!).eq('source_hash',hash!).order('id',{ascending:false}).limit(30)
+ if(notes.error)throw new ApiError(503,'Observações manuais indisponíveis.')
+ const cached=history.find(row=>row.status==='completed'&&row.source_hash===hash&&row.transcript_hash===transcriptHash&&row.prompt_version===NEUTRAL_AUDIT_PROMPT_VERSION)
+ const processing=history.find(row=>row.status==='processing')
+ return json({ticket_id:ticket,analyst:c.analyst,transcript,transcript_hash:transcriptHash,
+  report:cached??null,processing:processing?{id:processing.id,phase:processing.phase}:null,
+  notes:notes.data??[],history:history.map(row=>({...row,recommendation:row.report&&typeof row.report==='object'?(row.report as {classification?:{recommendation?:string}}).classification?.recommendation:null}))})
+})}
+
+export async function POST(request:Request){return handle(async()=>{
+ const input=await request.json().catch(()=>null)
+ if(!input||typeof input!=='object'||Array.isArray(input))throw new ApiError(400,'Solicitação inválida.')
+ const {ticket_id,source_hash,reprocess}=input as Record<string,unknown>
+ if((input as Record<string,unknown>).mode==='manual_note'){
+  const note=(input as Record<string,unknown>).observation,evidence=(input as Record<string,unknown>).evidence
+  const c=await context(request,ticket_id,source_hash)
+  if(typeof note!=='string'||note.trim().length<10||note.length>5000||typeof evidence!=='string'||evidence.length>3000)throw new ApiError(400,'Informe observação de 10 a 5000 caracteres e evidências de até 3000 caracteres.')
+  const inserted=await c.admin.from('clickdesk_neutral_manual_notes').insert({ticket_id,source_hash,author_id:c.reviewer,observation:note.trim(),evidence:evidence.trim()}).select('id,created_at').single()
+  if(inserted.error)throw new ApiError(503,'Não foi possível registrar as observações.')
+  return json({saved:true,note:inserted.data})
+ }
+ if(reprocess!==undefined&&typeof reprocess!=='boolean')throw new ApiError(400,'Opção inválida.')
+ const c=await context(request,ticket_id,source_hash)
+ const transcript=await source(ticket_id as string)
+ const transcriptHash=hashTranscript(transcript)
+ const claim=await c.admin.rpc('claim_clickdesk_neutral_audit',{
+  p_ticket:ticket_id,p_source_hash:source_hash,p_transcript_hash:transcriptHash,p_prompt_version:NEUTRAL_AUDIT_PROMPT_VERSION,
+  p_reviewer:c.reviewer,p_force:reprocess===true,
+ })
+ if(claim.error)throw new ApiError(503,'Não foi possível iniciar a auditoria.')
+ const state=claim.data?.state,id=claim.data?.id,token=claim.data?.token
+ if(state==='cached'||state==='processing')return json({state,id})
+ if(state!=='claimed'||!id||!token)throw new ApiError(409,'Auditoria não iniciada. Atualize o ticket.')
+ const finish=async(report:unknown,model:string,error:string|null)=>c.admin.rpc('finish_clickdesk_neutral_audit',{
+  p_id:id,p_token:token,p_source_hash:source_hash,p_transcript_hash:transcriptHash,p_report:report,p_model:model,p_error:error,
+ })
+ const phase=async(value:string)=>{
+  const result=await c.admin.from('clickdesk_neutral_audit_reports').update({phase:value}).eq('id',id).eq('lease_token',token).eq('status','processing')
+  if(result.error)throw Error('progress_unavailable')
+ }
+ let model=''
+ try{
+  await phase('participants_identified')
+  const key=process.env.GOOGLE_API_KEY??process.env.GEMINI_API_KEY
+  if(!key)throw Error('provider_unavailable')
+  model=process.env.GEMINI_MODEL??'gemini-3.5-flash-lite'
+  await phase('analyzing_evidence')
+  const response=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(model)+':generateContent',{
+   method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key},signal:AbortSignal.timeout(180000),
+   body:JSON.stringify({contents:[{role:'user',parts:[{text:auditPrompt({transcript,analyst:c.analyst,ratedAt:c.rating.rated_at})}]}],generationConfig:{responseMimeType:'application/json',maxOutputTokens:7000}}),
+  })
+  if(!response.ok)throw Error('provider_http_'+response.status)
+  const payload=await response.json()
+  const candidate=payload?.candidates?.[0]
+  if(candidate?.finishReason!=='STOP')throw Error('provider_incomplete')
+  const content=(candidate?.content?.parts??[]).filter((part:{thought?:boolean})=>!part.thought).map((part:{text?:string})=>part.text??'').join('')
+  await phase('validating_report')
+  const report=validateAudit(JSON.parse(content),transcript)
+  if(hashTranscript(await source(ticket_id as string))!==transcriptHash)throw Error('source_changed')
+  const saved=await finish(report,model,null)
+  if(saved.error||saved.data!==true)throw Error('source_changed')
+  return json({state:'completed',id,report})
+ }catch(error){
+  const code=error instanceof Error&&/^(provider_http_\d+|provider_incomplete|provider_unavailable|invalid_recommendation|invalid_responsibility|invalid_evidence|incomplete_report|source_changed|progress_unavailable)$/.test(error.message)?error.message:'audit_failed'
+  await finish(null,model||'unavailable',code)
+  throw new ApiError(503,'Auditoria não concluída ('+code+'). A análise manual permanece disponível.')
+ }
+})}
+
