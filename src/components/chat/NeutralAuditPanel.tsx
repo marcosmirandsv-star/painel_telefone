@@ -39,7 +39,7 @@ export default function NeutralAuditPanel({
  const periodKey=`${start}|${end}|${teamId||''}`
  const lastPeriod=useRef(periodKey)
  const [search,setSearch]=useState('')
- const [filter,setFilter]=useState<'all'|'pending'|'verified'>('all')
+ const [filter,setFilter]=useState<'all'|'pending'|'verified'>('pending')
  const [page,setPage]=useState(0)
  const [openTranscript,setOpenTranscript]=useState<string|null>(null)
  const [transcript,setTranscript]=useState('')
@@ -81,6 +81,10 @@ export default function NeutralAuditPanel({
    setChoices(values=>({...values,[item.ticket_id]:''}))
    setReason(values=>({...values,[item.ticket_id]:''}))
    setConfirmed(values=>({...values,[item.ticket_id]:false}))
+   setOpenTranscript(null)
+   setTranscript('');setAuditReport(null);setAuditPhase('');setAuditError('');setTranscriptError('')
+   setManualMode(values=>({...values,[item.ticket_id]:false}))
+   setFilter('pending');setPage(0)
    setRefresh(value=>value+1)
   }catch(cause){setDecisionError(cause instanceof Error?cause.message:'Decisão não registrada.')}
   finally{setDecisionBusy(null)}
