@@ -1,0 +1,20 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import {auditPrompt,validateAudit} from '../src/lib/neutral-intelligent-audit.ts'
+
+const transcript='[29/11/2026 18:06] Cliente: A integração falhou novamente.\n[29/11/2026 18:07] Analista: Vou acompanhar a solicitação com a equipe técnica.'
+const valid={classification:{recommendation:'retain',analyst_responsibility:'not_identified',primary_cause:'Falha na integração',secondary_factors:'Espera anterior'},context:'O cliente relata recorrência de uma falha na integração bancária.',timeline_analysis:'A fala do analista ocorreu um minuto depois do relato do cliente.',timeline:[{time:'18:06',actor:'Cliente',event:'Relatou falha',elapsed:'—'}],evidence:[{author:'Cliente',time:'18:06',quote:'A integração falhou novamente.',interpretation:'O cliente relata recorrência'}],competencies:'O analista reconheceu o caso e informou o encaminhamento com clareza.',responsibilities:{analyst:'Acompanhamento comunicado.',ai:'Não identificado.',operation:'Equipe técnica envolvida.',product:'Falha reportada.',customer:'Relatou recorrência.'},actions:[{owner:'operação',action:'Acompanhar a solicitação.'}],final_opinion:'A insatisfação decorre predominantemente da falha da integração, segundo o relato.',manager_reason:'O cliente relatou falha recorrente e o analista informou acompanhamento técnico.'}
+
+test('aceita um relatório conclusivo com evidência literal',()=>{
+ assert.equal(validateAudit(valid,transcript).classification.recommendation,'retain')
+})
+test('rejeita citações inventadas e alternativas inconclusivas',()=>{
+ assert.throws(()=>validateAudit({...valid,evidence:[{...valid.evidence[0],quote:'O produto foi corrigido e testado.'}]},transcript),/invalid_evidence/)
+ assert.throws(()=>validateAudit({...valid,classification:{...valid.classification,recommendation:'inconclusive'}},transcript),/invalid_recommendation/)
+})
+test('o prompt não recebe decisão gerencial e delimita transcrição não confiável',()=>{
+ const prompt=auditPrompt({transcript,analyst:'Analista',ratedAt:'2026-11-30T21:00:00Z'})
+ assert.match(prompt,/<transcricao_nao_confiavel>/)
+ assert.match(prompt,/decisão final pertence exclusivamente à gestão/)
+})
+
