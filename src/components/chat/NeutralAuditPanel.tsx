@@ -48,20 +48,25 @@ export default function NeutralAuditPanel({
  const [decisionBusy,setDecisionBusy]=useState<string|null>(null)
  const [reason,setReason]=useState<Record<string,string>>({})
  const [choices,setChoices]=useState<Record<string,string>>({})
+ const [confirmed,setConfirmed]=useState<Record<string,boolean>>({})
+ const [readTickets,setReadTickets]=useState<Record<string,boolean>>({})
  async function decide(item:Case){
   const choice=choices[item.ticket_id]||''
   const explanation=reason[item.ticket_id]?.trim()||''
   if(explanation.length<30||!['exclude_system','exclude_external','retain'].includes(choice)){setDecisionError('Escolha uma decisão e escreva pelo menos 30 caracteres explicando a evidência conferida.');return}
+  const manual=choice.startsWith('exclude_')&&!item.can_exclude
+  if(manual&&(!readTickets[item.ticket_id]||!confirmed[item.ticket_id])){setDecisionError('Abra a conversa completa e confirme a leitura antes de registrar a exclusão manual.');return}
   setDecisionBusy(item.ticket_id);setDecisionError('');setDecisionSuccess('')
   try{
    const {data:{session}}=await supabase.auth.getSession()
    if(!session)throw Error('Sessão expirada.')
-   const response=await fetch('/api/clickdesk/neutral-decision',{method:'POST',headers:{Authorization:'Bearer '+session.access_token,'Content-Type':'application/json'},body:JSON.stringify({ticket_id:item.ticket_id,source_hash:item.source_hash,decision:choice,reason:explanation})})
+   const response=await fetch('/api/clickdesk/neutral-decision',{method:'POST',headers:{Authorization:'Bearer '+session.access_token,'Content-Type':'application/json'},body:JSON.stringify({ticket_id:item.ticket_id,source_hash:item.source_hash,decision:choice,reason:explanation,manual_review_confirmed:manual})})
    const body=await response.json()
    if(!response.ok||body.saved!==true||body.ticket_id!==item.ticket_id||body.decision!==choice)throw Error(body.erro||body.error||'O servidor não confirmou a gravação da decisão.')
    setDecisionSuccess(`Decisão do ticket #${item.ticket_number} registrada: ${choice==='retain'?'nota mantida no CSAT':'nota retirada somente do CSAT ajustado'}.`)
    setChoices(values=>({...values,[item.ticket_id]:''}))
    setReason(values=>({...values,[item.ticket_id]:''}))
+   setConfirmed(values=>({...values,[item.ticket_id]:false}))
    setRefresh(value=>value+1)
   }catch(cause){setDecisionError(cause instanceof Error?cause.message:'Decisão não registrada.')}
   finally{setDecisionBusy(null)}
@@ -83,7 +88,9 @@ export default function NeutralAuditPanel({
    })
    const body=await response.json()
    if(!response.ok)throw Error(body.erro||body.error||'Conversa indisponível.')
-   setTranscript(String(body.transcript||'Conversa não disponível na fonte.'))
+   const content=String(body.transcript||'')
+   setTranscript(content||'Conversa não disponível na fonte.')
+   if(content.length>=100)setReadTickets(values=>({...values,[item.ticket_id]:true}))
   }catch(cause){
    setTranscriptError(cause instanceof Error?cause.message:'Não foi possível abrir a conversa.')
   }finally{setTranscriptLoading(false)}
@@ -92,7 +99,7 @@ export default function NeutralAuditPanel({
   let active=true
   const controller=new AbortController()
   if(lastPeriod.current!==periodKey){
-   lastPeriod.current=periodKey;setData(null);setPage(0);setOpenTranscript(null);setTranscript('');setTranscriptError('');setDecisionSuccess('')
+   lastPeriod.current=periodKey;setData(null);setPage(0);setOpenTranscript(null);setTranscript('');setTranscriptError('');setDecisionSuccess('');setReadTickets({});setConfirmed({})
   }
   setError('');setLoading(true)
   void(async()=>{
@@ -279,11 +286,15 @@ export default function NeutralAuditPanel({
        <strong className="text-sm text-cyan-100">{item.management_decision?'Corrigir decisão registrada':'Decisão da gestão após conferir a conversa'}</strong>
        <p className="text-xs text-slate-300">Uma demora de resposta humana mantém a nota no CSAT. É possível corrigir uma decisão anterior; a justificativa e o histórico ficam registrados.</p>
        <select aria-label={'Decisão do ticket '+item.ticket_number} className="form-input w-full" value={choices[item.ticket_id]||''} onChange={event=>setChoices(values=>({...values,[item.ticket_id]:event.target.value}))}>
-        <option value="">Selecione</option><option value="retain">Manter a nota no CSAT</option><option value="exclude_system" disabled={!item.can_exclude}>Retirar do CSAT ajustado: sistema</option><option value="exclude_external" disabled={!item.can_exclude}>Retirar do CSAT ajustado: fator externo</option>
+        <option value="">Selecione</option><option value="retain">Manter a nota no CSAT</option><option value="exclude_system">Retirar do CSAT ajustado: sistema</option><option value="exclude_external">Retirar do CSAT ajustado: fator externo</option>
        </select>
-       {!item.can_exclude&&<p className="text-xs text-amber-100">A exclusão exige parecer e conversa conferidos. É possível registrar a decisão de manter a nota com justificativa.</p>}
+       {!item.can_exclude&&choices[item.ticket_id]?.startsWith('exclude_')&&<div className="space-y-2 rounded-lg border border-amber-300/25 p-3 text-xs text-amber-100">
+        <p>O parecer automático está pendente. Abra “Consultar conversa” e leia a etapa com a IA, o atendimento humano e os horários. Sua justificativa será o parecer manual registrado.</p>
+        <label className="flex items-start gap-2"><input type="checkbox" checked={confirmed[item.ticket_id]||false} onChange={event=>setConfirmed(values=>({...values,[item.ticket_id]:event.target.checked}))}/><span>Conferi a conversa completa e a causa externa está comprovada, sem demora ou falha humana atribuível.</span></label>
+       </div>
        <textarea aria-label={'Justificativa do ticket '+item.ticket_number} className="form-input w-full" rows={3} maxLength={2000} value={reason[item.ticket_id]||''} onChange={event=>setReason(values=>({...values,[item.ticket_id]:event.target.value}))} placeholder="Descreva o que conferiu na conversa e por que a contribuição humana foi ou não comprovada."/>
        <button type="button" className="small-button" disabled={decisionBusy!==null} onClick={()=>void decide(item)}>{decisionBusy===item.ticket_id?'Registrando...':choices[item.ticket_id]==='retain'?'Manter / devolver ao CSAT':choices[item.ticket_id]?.startsWith('exclude_')?'Desconsiderar no CSAT ajustado':'Registrar decisão'}</button>
+       {decisionError&&<p role="alert" className="text-xs text-rose-200">{decisionError}</p>}
       </div>}
      </div>
     </details>)}
