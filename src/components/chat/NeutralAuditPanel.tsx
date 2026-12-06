@@ -80,10 +80,8 @@ export default function NeutralAuditPanel({
   try {
    const {data:{session}}=await supabase.auth.getSession()
    if(!session)throw Error('Sua sessão expirou. Entre novamente.')
-   const query=new URLSearchParams({
-    start,end,analyst_id:item.analyst_id,ticket_id:item.ticket_id
-   })
-   const response=await fetch('/api/clickdesk/my-reviews?'+query.toString(),{
+   const query=new URLSearchParams({ticket_id:item.ticket_id,source_hash:item.source_hash})
+   const response=await fetch('/api/clickdesk/neutral-decision?'+query.toString(),{
     cache:'no-store',headers:{Authorization:'Bearer '+session.access_token}
    })
    const body=await response.json()
