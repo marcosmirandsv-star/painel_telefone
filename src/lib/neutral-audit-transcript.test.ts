@@ -1,0 +1,25 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {extractNeutralAuditTranscript,parseAuditMessages,hasMessageEvidence} from './neutral-audit-transcript'
+
+test('preserves long conversation, repeated messages and final human reply',()=>{
+ const source='[03/12/2026 13:52] Sistema: '+ 'orientação '.repeat(3500)+'\n[03/12/2026 13:53] Cliente: Ainda não resolveu\n[03/12/2026 13:54] Cliente: Ainda não resolveu\n[04/12/2026 17:58] Analista: Vou verificar o problema.'
+ const transcript=extractNeutralAuditTranscript({transcript:source})
+ assert.equal(transcript,source)
+ assert.ok(transcript.length>30000)
+ const messages=parseAuditMessages(transcript)
+ assert.equal(messages.length,4)
+ assert.equal(messages[1].text,messages[2].text)
+ assert.equal(messages[3].author,'Analista')
+})
+test('rejects AI quote attributed to evaluated human',()=>{
+ const messages=parseAuditMessages('[04/12/2026 17:58] Sistema: Vou verificar o problema.\n[04/12/2026 17:58] Analista: Boa tarde.')
+ assert.equal(hasMessageEvidence(messages,{author:'Analista',time:'04/12/2026 17:58',quote:'Vou verificar o problema.'}),false)
+ assert.equal(hasMessageEvidence(messages,{author:'Sistema',time:'04/12/2026 17:58',quote:'Vou verificar o problema.'}),true)
+})
+test('preserves multiline evidence and rejects unknown or ambiguous payloads',()=>{
+ const source='[04/12/2026 17:58] Sistema: Primeira linha\nSegunda linha'
+ assert.equal(parseAuditMessages(extractNeutralAuditTranscript(source))[0].text,'Primeira linha\nSegunda linha')
+ assert.throws(()=>extractNeutralAuditTranscript({message:'unknown'}),/transcript_shape_unverified/)
+ assert.throws(()=>extractNeutralAuditTranscript([source,source+' diferente']),/transcript_shape_unverified/)
+})
