@@ -289,7 +289,7 @@ export default function NeutralAuditPanel({
        {!item.can_exclude&&choices[item.ticket_id]?.startsWith('exclude_')&&<div className="space-y-2 rounded-lg border border-amber-300/25 p-3 text-xs text-amber-100">
         <p>O parecer automático está pendente. Abra “Consultar conversa” e leia a etapa com a IA, o atendimento humano e os horários. Sua justificativa será o parecer manual registrado.</p>
         <label className="flex items-start gap-2"><input type="checkbox" checked={confirmed[item.ticket_id]||false} onChange={event=>setConfirmed(values=>({...values,[item.ticket_id]:event.target.checked}))}/><span>Conferi a conversa completa e a causa externa está comprovada, sem demora ou falha humana atribuível.</span></label>
-       </div>
+       </div>}
        <textarea aria-label={'Justificativa do ticket '+item.ticket_number} className="form-input w-full" rows={3} maxLength={2000} value={reason[item.ticket_id]||''} onChange={event=>setReason(values=>({...values,[item.ticket_id]:event.target.value}))} placeholder="Descreva o que conferiu na conversa e por que a contribuição humana foi ou não comprovada."/>
        <button type="button" className="small-button" disabled={decisionBusy!==null} onClick={()=>void decide(item)}>{decisionBusy===item.ticket_id?'Registrando...':choices[item.ticket_id]==='retain'?'Manter / devolver ao CSAT':choices[item.ticket_id]?.startsWith('exclude_')?'Desconsiderar no CSAT ajustado':'Registrar decisão'}</button>
        {decisionError&&<p role="alert" className="text-xs text-rose-200">{decisionError}</p>}
