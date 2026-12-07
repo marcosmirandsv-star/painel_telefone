@@ -2,11 +2,47 @@
 
 import {useEffect,useState,type ReactNode} from 'react'
 import {supabase} from '@/lib/supabase'
-import {qualitativeReviewReadiness} from '@/lib/qualitative-display'
 import RatingStars,{scoreFromOriginalLabel} from './RatingStars'
 
 type Item={ticket_id:string;ticket_number:string;rated_at:string;sentiment:string;original_label:string;can_analyze:boolean;analysis_available?:boolean;analysis_status?:string}
 type Data={items:Item[];totals:{total:number;positive:number;negative:number}}
+
+type NeutralFeedback={available:boolean;competencies?:string;actions?:string[];excluded?:boolean}
+function NeutralFeedbackPanel({start,end,ticketId}:{start:string;end:string;ticketId:string}){
+  const [opened,setOpened]=useState(false)
+  const [feedback,setFeedback]=useState<NeutralFeedback|null>(null)
+  const [failure,setFailure]=useState('')
+  const [retry,setRetry]=useState(0)
+  useEffect(()=>{
+    if(!opened)return
+    let active=true
+    const controller=new AbortController()
+    setFeedback(null);setFailure('')
+    void(async()=>{
+      try{
+        const {data:{session}}=await supabase.auth.getSession()
+        if(!session)throw Error('Sua sessão expirou. Entre novamente.')
+        const query=new URLSearchParams({start,end,ticket_id:ticketId})
+        const response=await fetch('/api/clickdesk/my-neutral-feedback?'+query,{headers:{Authorization:'Bearer '+session.access_token},signal:controller.signal,cache:'no-store'})
+        const result=await response.json()
+        if(!response.ok)throw Error(result.erro||result.error||'Orientação indisponível.')
+        if(active)setFeedback(result)
+      }catch(error){if(active)setFailure(error instanceof Error?error.message:'Orientação indisponível.')}
+    })()
+    return()=>{active=false;controller.abort()}
+  },[opened,start,end,ticketId,retry])
+  return <div className="mt-3">
+    <button type="button" className="small-button" aria-expanded={opened} onClick={()=>{setFeedback(null);setFailure('');setOpened(value=>!value)}}>{opened?'Recolher parecer do neutro':'Ver parecer do neutro'}</button>
+    {opened&&<div className="mt-2 space-y-3 rounded-lg border border-white/10 p-3 text-sm leading-6">
+      {failure?<p role="status">{failure} <button className="small-button" type="button" onClick={()=>setRetry(value=>value+1)}>Tentar novamente</button></p>:!feedback?<p role="status">Consultando parecer registrado...</p>:!feedback.available?<p>Ainda não há orientação disponível para este neutro após a decisão da gestão.</p>:<>
+        <p className="text-xs text-slate-400">Orientação do parecer já registrado. Não é uma nova análise.</p>
+        {feedback.competencies&&<div><strong>Competências observadas</strong><p>{feedback.competencies}</p></div>}
+        {Boolean(feedback.actions?.length)&&<div><strong>Orientações práticas</strong><ul className="list-disc pl-5">{feedback.actions?.map((action,i)=><li key={i}>{action}</li>)}</ul></div>}
+        <p><strong>Decisão registrada no CSAT ajustado:</strong> {feedback.excluded?'Avaliação desconsiderada.':'Avaliação mantida.'} A nota original permanece.</p>
+      </>}
+    </div>}
+  </div>
+}
 
 export default function AnalystReviews({start,end,analystId,onAnalyze,loadingTicketId,renderAnalysis}:{
   start:string;end:string;analystId:string;onAnalyze:(id:string)=>void;loadingTicketId:string;renderAnalysis:(id:string)=>ReactNode
@@ -74,34 +110,37 @@ export default function AnalystReviews({start,end,analystId,onAnalyze,loadingTic
     return()=>{cancelled=true}
   },[open,start,end,analystId])
 
-  const filtered=(data?.items??[]).filter(item=>filter==='all'||item.sentiment===filter||filter.startsWith('score:')&&scoreFromOriginalLabel(item.original_label)===Number(filter.slice(6)))
-  const readiness=qualitativeReviewReadiness(data?.items??[])
+  const category=(item:Item)=>{const score=scoreFromOriginalLabel(item.original_label);return score===null?'unknown':score===3?'neutral':score>=4?'positive':'negative'}
+  const items=data?.items??[]
+  const categories=[{key:'positive',label:'Positivas',tone:'text-emerald-200'},{key:'neutral',label:'Neutras',tone:'text-amber-200'},{key:'negative',label:'Negativas',tone:'text-rose-200'}]
+  const unknown=items.filter(item=>category(item)==='unknown').length
+  const filtered=items.filter(item=>filter==='all'||category(item)===filter)
+  function selectFilter(value:string){setFilter(value);setPage(0);setOpen(null);setExpanded(true)}
   return <section className="panel" aria-label="Minhas avaliações">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <h3 className="text-xl font-bold">Minhas avaliações</h3>
-      <div className="flex flex-wrap gap-2"><button type="button" className="small-button" onClick={()=>setRetry(value=>value+1)}>Atualizar leituras</button><button type="button" className="small-button" aria-expanded={expanded} aria-controls={contentId} onClick={()=>setExpanded(value=>!value)}>{expanded?'Recolher tickets':'Expandir tickets avaliados'}</button></div>
+      <button type="button" className="small-button" onClick={()=>setRetry(value=>value+1)}>Atualizar avaliações</button>
     </div>
-    <p className="mt-1 text-sm text-slate-400">Boas e ruins do período selecionado. Abra a conversa ou consulte uma leitura da Visão 360º já disponível.</p>
+    <p className="mt-1 text-sm text-slate-400">Selecione um indicador para consultar seus tickets e as orientações disponíveis.</p>
     {pendingCapture&&<p className="mt-2 text-sm text-amber-200" role="status">O ClickDesk está preparando as avaliações do período selecionado. A lista será atualizada automaticamente.</p>}
-    {data&&<p className="mt-2 text-sm text-slate-300">{data.totals.total} avaliações · {data.totals.positive} boas · {data.totals.negative} ruins</p>}
-    {data&&<p className="mt-2 text-sm text-slate-400" role="status">Visão 360º: {readiness.available} leituras disponíveis · {readiness.awaitingAuthorship} aguardando conferência de autoria · {readiness.awaitingAnalysis} com autoria conferida, aguardando leitura. A ausência de uma tarefa na fila não significa que todas as avaliações foram analisadas.</p>}
-    {!expanded&&error&&<p role="status" className="mt-2 text-sm text-amber-100">Não foi possível carregar as avaliações. Expanda para tentar novamente.</p>}
+    {error&&<div role="status" className="mt-3 text-sm text-amber-100">{error} <button type="button" className="small-button" onClick={()=>setRetry(value=>value+1)}>Tentar novamente</button></div>}
+    {!data&&!error&&!pendingCapture&&<p role="status" className="mt-3 text-sm text-slate-400">Carregando avaliações...</p>}
+    <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4" role="group" aria-label="Distribuição das avaliações originais">
+      {categories.map(item=><button key={item.key} type="button" disabled={!data} aria-pressed={expanded&&filter===item.key} aria-controls={contentId} onClick={()=>selectFilter(item.key)} className={`rounded-lg border p-4 text-left ${expanded&&filter===item.key?'border-cyan-300/50 bg-cyan-300/10':'border-white/10 bg-slate-950/35'}`}><strong className={`block text-2xl ${item.tone}`}>{data?items.filter(row=>category(row)===item.key).length:'—'}</strong><span className="text-sm text-slate-300">{item.label}</span></button>)}
+      <div className="rounded-lg border border-white/10 bg-slate-950/35 p-4"><strong className="block text-2xl text-slate-400">—</strong><span className="text-sm text-slate-300">Não avaliados</span><p className="mt-1 text-xs text-slate-400">Lista de resolvidos ainda em conferência.</p></div>
+    </div>
+    {data&&<div className="mt-3 flex flex-wrap items-center gap-2"><button type="button" className="small-button" onClick={()=>selectFilter('all')}>Todas as avaliações ({items.length})</button>{unknown>0&&<button type="button" className="small-button" onClick={()=>selectFilter('unknown')}>Nota original indisponível ({unknown})</button>}{expanded&&<button type="button" className="small-button" onClick={()=>{setExpanded(false);setOpen(null)}}>Recolher tickets</button>}</div>}
+    <p className="mt-2 text-xs text-slate-400">Neutros são notas 3. Para o CSAT original, permanecem no grupo de avaliações não positivas. A nota original não muda com a decisão da gestão.</p>
     <div id={contentId} hidden={!expanded}>
-    {error?<div role="status" className="mt-4 text-sm text-amber-100">{error} <button type="button" className="small-button" onClick={()=>{setData(null);setError('');setRetry(value=>value+1)}}>Tentar novamente</button></div>:!data?<p role="status" className="mt-4 text-sm text-slate-400">Carregando avaliações...</p>:<>
-      <div className="mt-4 flex flex-wrap gap-2" role="group" aria-label="Filtrar avaliações">
-        {[['all','Todas',data.totals.total],['positive','Boas',data.totals.positive],['negative','Ruins',data.totals.negative]].map(([value,label,count])=><button key={value} type="button" aria-pressed={filter===value} onClick={()=>{setFilter(String(value));setPage(0);setOpen(null)}} className={`rounded-lg border px-4 py-2 text-sm ${filter===value?'border-cyan-300/50 bg-cyan-300/10 text-cyan-100':'border-white/10 text-slate-300'}`}>{label} <strong>{count}</strong></button>)}
-      </div>
-      <div className="mt-2 flex flex-wrap gap-2" role="group" aria-label="Distribuição das notas originais">
-       {[1,2,3,4,5].map(score=><button key={score} type="button" aria-pressed={filter==='score:'+score} onClick={()=>{setFilter('score:'+score);setPage(0);setOpen(null)}} className={`rounded-lg border px-2 py-2 ${filter==='score:'+score?'border-cyan-300/60 bg-cyan-300/10':'border-white/10'}`}><RatingStars score={score}/><span className="ml-2 text-xs text-slate-300">{data.items.filter(item=>scoreFromOriginalLabel(item.original_label)===score).length}</span></button>)}
-      </div>
-      <p className="mt-2 text-xs text-slate-500">Ruins incluem neutros. A nota original permanece aqui mesmo quando há ajuste no CSAT.</p>
+    {data&&<>
       {!filtered.length?<p className="mt-4 text-sm text-slate-400">Nenhuma avaliação neste filtro.</p>:<div className="mt-4 space-y-3">{filtered.slice(page*20,page*20+20).map(item=><div key={item.ticket_id} className="rounded-lg border border-white/10 bg-slate-950/35 p-3">
-        <div className="flex flex-wrap items-center justify-between gap-3"><div><strong>#{item.ticket_number}</strong><span className="ml-3"><RatingStars label={item.original_label}/></span><p className="mt-1 text-xs text-slate-500">{new Date(item.rated_at).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'})}</p></div>
-        <div className="flex flex-wrap gap-2"><button type="button" className="small-button" aria-expanded={open===item.ticket_id} onClick={()=>{setConversation('');setOpening(true);setOpen(value=>value===item.ticket_id?null:item.ticket_id)}}>{open===item.ticket_id?'Fechar conversa':'Abrir ticket'}</button><button type="button" className="small-button" disabled={!item.can_analyze||!item.analysis_available||Boolean(loadingTicketId)} onClick={()=>onAnalyze(item.ticket_id)}>{loadingTicketId===item.ticket_id?'Carregando leitura...':'Abrir leitura 360º'}</button></div></div>
-        {!item.can_analyze&&<p className="mt-2 text-xs text-slate-500">A análise aguarda a conferência de autoria deste ticket.</p>}
-        {item.can_analyze&&!item.analysis_available&&<p className="mt-2 text-xs text-slate-500">Autoria conferida; leitura ainda não disponível. Este estado não confirma que a análise esteja na fila. Abrir esta lista não inicia uma nova análise.</p>}
-        {item.analysis_available&&<p className="mt-2 text-xs text-slate-400">{item.analysis_status==='approved'?'Selecionada pela gestão para feedback.':'Leitura preliminar, ainda não selecionada pela gestão para feedback.'}</p>}
+        <div className="flex flex-wrap items-center justify-between gap-3"><div><strong>#{item.ticket_number}</strong><span className="ml-3">{scoreFromOriginalLabel(item.original_label)!==null?<RatingStars label={item.original_label}/>:<span className="text-xs text-slate-400">{item.original_label||'Nota original indisponível'}</span>}</span><p className="mt-1 text-xs text-slate-500">{new Date(item.rated_at).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'})}</p></div>
+        <div className="flex flex-wrap gap-2"><button type="button" className="small-button" aria-expanded={open===item.ticket_id} onClick={()=>{setConversation('');setOpening(true);setOpen(value=>value===item.ticket_id?null:item.ticket_id)}}>{open===item.ticket_id?'Fechar conversa':'Abrir ticket'}</button><button type="button" className="small-button" disabled={!item.can_analyze||!item.analysis_available||Boolean(loadingTicketId)} onClick={()=>onAnalyze(item.ticket_id)}>{loadingTicketId===item.ticket_id?'Carregando leitura...':'Ver orientações'}</button></div></div>
+        {!item.can_analyze&&<p className="mt-2 text-xs text-slate-500">Orientação indisponível: autoria ainda em conferência.</p>}
+        {item.can_analyze&&!item.analysis_available&&<p className="mt-2 text-xs text-slate-500">Ainda não há orientação disponível para este ticket.</p>}
+        {item.analysis_available&&<p className="mt-2 text-xs text-slate-400">{item.analysis_status==='approved'?'Selecionada pela gestão para feedback.':'Orientação preliminar, ainda não selecionada pela gestão para feedback.'}</p>}
         {open===item.ticket_id&&<div className="mt-3 max-h-96 overflow-auto whitespace-pre-wrap rounded-lg bg-slate-950/60 p-3 text-sm text-slate-300" role="region" aria-label={'Conversa do ticket '+item.ticket_number}>{opening?'Carregando conversa...':conversation}</div>}
+        {category(item)==='neutral'&&<NeutralFeedbackPanel key={start+':'+end+':'+item.ticket_id} start={start} end={end} ticketId={item.ticket_id}/>}
         {renderAnalysis(item.ticket_id) && <div className="mt-3"><button type="button" className="small-button" onClick={()=>onAnalyze(item.ticket_id)}>Fechar análise</button>{renderAnalysis(item.ticket_id)}</div>}
       </div>)}</div>}
       {filtered.length>20&&<div className="mt-4 flex items-center gap-3 text-sm"><button type="button" className="small-button" disabled={page===0} onClick={()=>setPage(value=>value-1)}>Anterior</button><span>Página {page+1} de {Math.ceil(filtered.length/20)}</span><button type="button" className="small-button" disabled={(page+1)*20>=filtered.length} onClick={()=>setPage(value=>value+1)}>Próxima</button></div>}

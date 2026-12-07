@@ -31,7 +31,6 @@ import { PerformanceIcon } from '@/components/ui/performance-icons'
 import { PerformanceNavigation, PerformancePageGuide } from '@/components/ui/PerformanceNavigation'
 import { chatManagementNavigation, chatAnalystNavigation, chatManagementHelp, chatAnalystHelp } from '@/lib/performance-guides'
 import ClickDeskVerifiedDailyVolume from '@/components/chat/ClickDeskVerifiedDailyVolume'
-const QUALITATIVE_ANALYSIS_ENABLED_FOR_ANALYSTS = true
 
 const OFFICIAL_RESOLUTION_POLICY = 'Campo Recebidos do relatório ClickDesk, nas filas ERP/Fiscal e no intervalo selecionado. A performance inclui somente os analistas do quadro aprovado; o total operacional pode incluir outros responsáveis e atendimentos sem responsável. As capturas são atualizadas a cada 30 minutos. O CSAT ajustado exclui somente neutros externos comprovados; todas as avaliações continuam na participação.'
 
@@ -1800,11 +1799,7 @@ function ChatAnalystPortal({
   const [metrics, setMetrics] = useState<ClickDeskPersistedMetrics | null>(null)
   const [history, setHistory] = useState<ClickDeskAnalystHistory | null>(null)
   const [loading, setLoading] = useState(false)
-  const [selectedRoutineDate, setSelectedRoutineDate] = useState<string | null>(null)
-  const [dailyTickets, setDailyTickets] = useState<ClickDeskDailyTicketResponse | null>(null)
-  const [ticketCoverage, setTicketCoverage] = useState<{ confirmed_count: number; days: { date: string; confirmed_count: number }[] } | null>(null)
-  const [dailyTicketsLoading, setDailyTicketsLoading] = useState(false)
-  const dailyTicketRequest = useRef(0)
+  const [evolutionMetric,setEvolutionMetric]=useState<'csat'|'attendances'|'review_percentage'>('csat')
   const [qualitativeByTicket, setQualitativeByTicket] = useState<Record<string, ClickDeskQualitativeResponse>>({})
   const [qualitativeLoadingTicketId, setQualitativeLoadingTicketId] = useState('')
   const [openQualitativeTicketId, setOpenQualitativeTicketId] = useState<string | null>(null)
@@ -1828,7 +1823,6 @@ function ChatAnalystPortal({
     if (!analystId) {
       setMetrics(null)
       setHistory(null)
-      setTicketCoverage(null)
       return
     }
 
@@ -1862,7 +1856,7 @@ function ChatAnalystPortal({
         const historyParams = new URLSearchParams({
           analyst_id: ownAnalystId,
         })
-        const [metricResponse, historyResponse, coverageResponse] = await Promise.all([
+        const [metricResponse, historyResponse] = await Promise.all([
           fetch(`/api/clickdesk/metrics?${metricParams.toString()}`, {
             headers,
             cache: 'no-store',
@@ -1871,10 +1865,6 @@ function ChatAnalystPortal({
             headers,
             cache: 'no-store',
           }),
-          fetch(`/api/clickdesk/ticket-coverage?${metricParams.toString()}`, {
-            headers,
-            cache: 'no-store',
-          }).catch(() => null),
         ])
 
         const [metricData, historyData] = await Promise.all([
@@ -1890,13 +1880,9 @@ function ChatAnalystPortal({
           historyData.erro =
             historyData.erro || 'Não foi possível carregar seu histórico do Chat.'
         }
-        const coverageData = coverageResponse?.ok
-          ? await coverageResponse.json() as { confirmed_count: number; days: { date: string; confirmed_count: number }[] }
-          : null
         if (!cancelled) {
           setMetrics(metricData)
           setHistory(historyData)
-          setTicketCoverage(coverageData)
           // A new day/week/custom filter may need its own official ClickDesk
           // capture. Keep the selected interval visible and retry only while
           // that exact snapshot is being prepared; never show monthly figures.
@@ -1916,8 +1902,7 @@ function ChatAnalystPortal({
           const message = getErrorMessage(error)
           setMetrics({ erro: message })
           setHistory({ erro: message })
-          setTicketCoverage(null)
-        }
+            }
       } finally {
         if (!cancelled) setLoading(false)
       }
@@ -1942,9 +1927,6 @@ function ChatAnalystPortal({
     setMonthKey(value)
     setMetrics(null)
     setHistory(null)
-    setTicketCoverage(null)
-    setSelectedRoutineDate(null)
-    setDailyTickets(null)
     setOpenQualitativeTicketId(null)
     setQualitativeByTicket({})
   }
@@ -2002,51 +1984,6 @@ function ChatAnalystPortal({
     }
   }
 
-  async function loadDailyTickets(date: string) {
-    if (!analyst?.id) return
-    const requestId = ++dailyTicketRequest.current
-
-    setOpenQualitativeTicketId(null)
-    if (selectedRoutineDate === date) {
-      setSelectedRoutineDate(null)
-      setDailyTickets(null)
-      return
-    }
-    setSelectedRoutineDate(date)
-    setDailyTicketsLoading(true)
-
-    try {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession()
-
-      if (!session?.access_token) {
-        setDailyTickets({ erro: 'Sua sessão expirou. Entre novamente.' })
-        return
-      }
-
-      const params = new URLSearchParams({
-        date,
-        analyst_id: analyst.id,
-      })
-      const response = await fetch(`/api/clickdesk/tickets?${params.toString()}`, {
-        headers: { Authorization: `Bearer ${session.access_token}` },
-        cache: 'no-store',
-      })
-      const data = (await response.json()) as ClickDeskDailyTicketResponse
-
-      if (!response.ok) {
-        data.erro = data.erro || 'Não foi possível carregar os tickets desse dia.'
-      }
-
-      if (requestId === dailyTicketRequest.current) setDailyTickets(data)
-    } catch (error) {
-      if (requestId === dailyTicketRequest.current) setDailyTickets({ erro: getErrorMessage(error) })
-    } finally {
-      if (requestId === dailyTicketRequest.current) setDailyTicketsLoading(false)
-    }
-  }
-
   if (!analyst) {
     return (
       <div className="mt-8">
@@ -2066,8 +2003,6 @@ function ChatAnalystPortal({
   const ownSelection = selectChatPresentationRow(metrics?.by_analyst ?? [], analyst.id)
   const ownMetric = ownSelection.row
   const accumulated = ownMetric
-  const today = ownMetric?.today ?? null
-  const daily = ownMetric?.daily ?? []
   const csat = accumulated?.csat ?? null
   const reviewPercentage = accumulated?.review_percentage ?? null
   const csatGoal = Number(analyst.csat_goal)
@@ -2088,29 +2023,9 @@ function ChatAnalystPortal({
     podiumContext?.eligible === true &&
     podiumContext.position !== null &&
     podiumContext.position <= 3
-  const historyPoints = history?.points ?? []
-  const todayKey = businessToday
-  const firstVisibleDay=Number(monthStart.slice(-2))
-  const visibleDayCount=monthEnd<monthStart?0:Number(monthEnd.slice(-2))-firstVisibleDay+1
-  const ruler = Array.from({ length: visibleDayCount }, (_, index) => {
-    const day = String(index + firstVisibleDay).padStart(2, '0')
-    const date = `${monthKey}-${day}`
-    const source = daily.find((item) => item.date === date)
-    return {
-      date,
-      day,
-      attendances: source?.attendances ?? 0,
-      reviews: source?.reviews ?? 0,
-      csat: source?.csat ?? null,
-    }
-  })
-  const officialDailyReady = clickDeskDailyAvailable(metrics)
-  const activeRoutineDays = officialDailyReady
-    ? ruler.filter((item) => item.attendances > 0 || ticketCoverage?.days.some(day => day.date === item.date))
-      .map(item => ({ ...item, confirmedOnly: false }))
-    : (ticketCoverage?.days ?? []).map(item => ({ date: item.date, day: item.date.slice(-2),
-      attendances: item.confirmed_count, reviews: 0, csat: null, confirmedOnly: true }))
-
+  const historyPoints=(history?.points??[]).filter(item=>item.month.slice(0,4)===monthKey.slice(0,4)&&(item.source==='official'||isOfficialClickDeskSource(item.metric_source)))
+  const evolutionPoints=historyPoints.flatMap(item=>{const value=item[evolutionMetric];return value!==null&&Number.isFinite(value)?[{label:item.label.replace(' de ','/'),value}]:[]})
+  const evolutionLabel=evolutionMetric==='csat'?'CSAT mensal':evolutionMetric==='attendances'?'Atendimentos mensais':'Percentual de avaliações mensal'
   return (
     <div className="analyst-portal mt-6 space-y-5">
       <section id="meu-resultado" className="panel analyst-portal-hero">
@@ -2128,7 +2043,7 @@ function ChatAnalystPortal({
             onInput={event => changeRoutineMonth(event.currentTarget.value)}
             onChange={event => changeRoutineMonth(event.currentTarget.value)} />
         </label>
-        <ChatTimeFilter month={monthKey} mode={timeMode} reference={timeReference} dailyAvailable={clickDeskDailyAvailable(metrics)} onChange={(mode,reference)=>{const next=chatTimeRange(monthKey,mode,reference);if(next.start!==monthStart||next.end!==monthEnd){setMetrics(null);setSelectedRoutineDate(null);setDailyTickets(null);setOpenQualitativeTicketId(null)}setTimeMode(mode);setTimeReference(reference)}} />
+        <ChatTimeFilter month={monthKey} mode={timeMode} reference={timeReference} dailyAvailable={clickDeskDailyAvailable(metrics)} onChange={(mode,reference)=>{const next=chatTimeRange(monthKey,mode,reference);if(next.start!==monthStart||next.end!==monthEnd){setMetrics(null);setOpenQualitativeTicketId(null)}setTimeMode(mode);setTimeReference(reference)}} />
         <div className="mt-4 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
             <div className="flex items-center gap-4">
@@ -2185,12 +2100,6 @@ function ChatAnalystPortal({
               {ownSelection.ambiguous && ' Há mais de uma fila para seu cadastro neste período. O resumo individual fica indisponível até a conferência, sem somar ou escolher uma fila por suposição.'}
               {metrics?.date_basis?.status === 'needs_validation' && ` ${metrics.date_basis.note}`}
             </p></details>
-            {metrics?.reconciliation && metrics.source!=='clickdesk_event_receipts' && <details className="mt-3 rounded-lg border border-white/10 p-3 text-xs text-slate-400">
-              <summary className="cursor-pointer">{isOfficialClickDeskSource(metrics.source) ? 'Autoria para leitura 360º · conferência por ticket' : `Conferência da autoria · ${metrics.reconciliation.pending_count} ticket(s) pendente(s)`}</summary>
-              <p className="mt-2">{isOfficialClickDeskSource(metrics.source) ? 'Os indicadores acima vêm do relatório oficial do ClickDesk por responsável. A leitura 360º exige uma conferência própria da autoria de cada ticket. Consulte a situação em Minhas avaliações: ausência de pendências registradas não significa que todos os tickets já foram conferidos.' : `Um ticket tem um único crédito. Competência definida pela última resposta pública humana em Brasília. Snapshot: ${formatDateTime(metrics.reconciliation.captured_at)}. Sem resposta ou cobertura comprovada, o ticket permanece fora dos indicadores.`}</p>
-              <ul className="mt-2 space-y-1">{metrics.reconciliation.pending.map(item => <li key={item.ticket_id}>Ticket {item.ticket_id}: {reconciliationReason(item.reason)}</li>)}</ul>
-              <ul className="mt-2 space-y-1">{metrics.reconciliation.excluded?.map(item => <li key={item.ticket_id}>Ticket {item.ticket_id}: {reconciliationReason(item.reason)}</li>)}</ul>
-            </details>}
             <ChatSharedPerformanceSummary metric={accumulated} csatGoal={csatGoal} resolvedBasis={isOfficialClickDeskSource(metrics?.source) && monthStart>='2026-11-01'} dailyAvailable={clickDeskDailyAvailable(metrics) && monthStart<=clickDeskPublicationDay() && monthEnd>=clickDeskPublicationDay()} />
 
             <div id="meu-ranking" className="scroll-mt-24">
@@ -2286,307 +2195,27 @@ function ChatAnalystPortal({
         )}
       </section>
 
-      <section id="minha-rotina" className={loading || metrics?.erro ? 'hidden' : 'panel scroll-mt-24'}>
-        <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
-          <div>
-            <p className="text-sm font-semibold uppercase tracking-[0.16em] text-cyan-300">
-              Minha rotina
-            </p>
-            <h3 className="mt-2 text-2xl font-bold">Dias com atendimento</h3>
-            <p className="section-subtitle">
-              Selecione uma data para conferir o volume e consultar os tickets com autoria confirmada. Dias sem registro não comprovam ausência ou folga.
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2 self-start">
-            <span className="rounded-md border border-white/10 bg-slate-950/40 px-3 py-2 text-xs text-slate-400">
-              {officialDailyReady ? `${activeRoutineDays.length} ${activeRoutineDays.length === 1 ? 'dia com atividade' : 'dias com atividade'}` : 'Totais diários em conferência'}
-            </span>
-            <span className="rounded-md border border-amber-300/15 bg-amber-300/5 px-3 py-2 text-xs text-amber-100">
-              {formatChatCount(accumulated?.negative_reviews ?? 0)} negativas no intervalo
-            </span>
-            <span className="rounded-md border border-emerald-400/15 bg-emerald-400/5 px-3 py-2 text-xs text-emerald-200">
-              {formatChatCount(accumulated?.positive_reviews ?? 0)} positivas no intervalo
-            </span>
-          </div>
-        </div>
-
-        {ticketCoverage && accumulated && isOfficialClickDeskSource(metrics?.source) && (
-          <p className="mt-4 rounded-lg border border-amber-300/20 bg-amber-300/5 px-4 py-3 text-sm text-amber-100" role="status">
-            {formatChatCount(accumulated.attendances)} atendimentos no relatório ClickDesk; {formatChatCount(ticketCoverage.confirmed_count)} tickets disponíveis para consulta nesta captura.
-            {ticketCoverage.confirmed_count !== accumulated.attendances
-              ? ' A diferença ainda está em conferência. Os indicadores acima seguem o relatório oficial e os tickets disponíveis não representam o período inteiro.'
-              : ' A igualdade dos totais não comprova, por si só, a conferência de todos os IDs.'}
-          </p>
-        )}
-
-        {activeRoutineDays.length ? (
-          <div className="mt-5 flex flex-wrap gap-2">
-            {activeRoutineDays.map((item) => {
-              const selected = selectedRoutineDate === item.date
-              return (
-                <button
-                  key={item.date}
-                  type="button"
-                  aria-expanded={selected}
-                  onClick={() => void loadDailyTickets(item.date)}
-                  className={`rounded-lg border px-4 py-3 text-left transition ${
-                    selected
-                      ? 'border-cyan-300/50 bg-cyan-300/10'
-                      : 'border-white/10 bg-slate-950/45 hover:border-white/25'
-                  }`}
-                >
-                  <span className="block text-xs text-slate-500">
-                    {formatDate(item.date)}
-                  </span>
-                  <strong className="mt-1 block text-lg tabular-nums text-slate-100">
-                    {formatChatCount(item.attendances)} {item.confirmedOnly ? 'tickets' : 'atend.'}
-                  </strong>
-                  <span className="mt-1 block text-xs text-slate-500">
-                    {item.confirmedOnly ? 'autoria confirmada · captura parcial' : `${formatChatCount(item.reviews)} ${item.reviews === 1 ? 'avaliação' : 'avaliações'}`}
-                  </span>
-                  {!item.confirmedOnly && ticketCoverage && (
-                    <span className="mt-1 block text-xs text-amber-200">
-                      {formatChatCount(ticketCoverage.days.find(day => day.date === item.date)?.confirmed_count ?? 0)} tickets consultáveis
-                    </span>
-                  )}
-                </button>
-              )
-            })}
-          </div>
-        ) : (
-          <EmptyState text={officialDailyReady ? "Nenhum dia com atendimento no intervalo selecionado." : "Os totais do período estão disponíveis. Ainda não há tickets de autoria confirmada para consulta neste intervalo."} />
-        )}
-
-        {selectedRoutineDate && (
-          <div className="mt-5 rounded-xl border border-white/10 bg-slate-950/35 p-5">
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-[0.12em] text-cyan-300">
-                  Tickets do dia
-                </p>
-                <h4 className="mt-1 text-lg font-bold">{formatDate(selectedRoutineDate)}</h4>
-              </div>
-              <button
-                type="button"
-                className="text-sm text-slate-400 hover:text-slate-200"
-                onClick={() => {
-                  setOpenQualitativeTicketId(null)
-                  setSelectedRoutineDate(null)
-                  setDailyTickets(null)
-                }}
-              >
-                Fechar detalhe
-              </button>
-            </div>
-
-            <p className="mt-3 text-xs text-slate-400">Esta lista reúne tickets com autoria confirmada para consulta. Ela pode diferir do volume do relatório individual; os indicadores acima continuam usando o relatório ClickDesk conciliado.</p>
-            {dailyTicketsLoading ? (
-              <p className="mt-4 text-sm text-slate-400">Carregando seus tickets...</p>
-            ) : dailyTickets?.erro ? (
-              <p className="mt-4 rounded-lg border border-amber-300/20 bg-amber-300/5 p-3 text-sm text-amber-100">
-                {dailyTickets.erro}
-              </p>
-            ) : dailyTickets?.tickets?.length ? (
-              <div className="mt-4 space-y-2">
-                {dailyTickets.tickets.map((ticket) => {
-                  const time = new Intl.DateTimeFormat('pt-BR', {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                    timeZone: 'America/Sao_Paulo',
-                  }).format(new Date(ticket.occurred_at))
-                  const qualitativeResult = qualitativeByTicket[ticket.ticket_id]
-                  const qualitativeLoading = qualitativeLoadingTicketId === ticket.ticket_id
-                  const qualitativeOpen = openQualitativeTicketId === ticket.ticket_id
-                  const evaluated = ticket.satisfaction_label === 'positive' || ticket.satisfaction_label === 'negative'
-
-                  return (
-                    <div
-                      key={ticket.ticket_id}
-                      className="rounded-lg border border-white/10 bg-slate-950/50 px-4 py-3"
-                    >
-                      <div className="grid gap-2 sm:grid-cols-[1fr_auto_auto_auto] sm:items-center">
-                        <div>
-                          <strong className="text-slate-100">Ticket #{ticket.ticket_id}</strong>
-                          <p className="mt-1 text-xs text-slate-500">{ticket.area}</p>
-                        </div>
-                        <span className="text-sm tabular-nums text-slate-400">{time}</span>
-                        <span className="rounded-md bg-white/5 px-2 py-1 text-xs font-semibold"><RatingStars label={ticket.original_label}/></span>
-                        {evaluated ? (
-                          QUALITATIVE_ANALYSIS_ENABLED_FOR_ANALYSTS ? (
-                            <button
-                              type="button"
-                              className="small-button"
-                              disabled={qualitativeLoading}
-                              onClick={() => {
-                                if (qualitativeResult?.analysis) {
-                                  setOpenQualitativeTicketId((current) =>
-                                    current === ticket.ticket_id ? null : ticket.ticket_id,
-                                  )
-                                  return
-                                }
-                                void analyzeQualitativeTicket(ticket.ticket_id)
-                              }}
-                            >
-                              {qualitativeLoading
-                                ? 'Carregando leitura...'
-                                : qualitativeResult?.analysis
-                                  ? qualitativeOpen
-                                    ? 'Fechar análise'
-                                    : 'Ver análise'
-                                  : 'Consultar leitura 360º'}
-                            </button>
-                          ) : (
-                            <span className="text-xs font-semibold text-violet-200">IA em preparação</span>
-                          )
-                        ) : (
-                          <span className="text-xs text-slate-600">Sem análise</span>
-                        )}
-                      </div>
-
-                      {QUALITATIVE_ANALYSIS_ENABLED_FOR_ANALYSTS && qualitativeResult && qualitativeOpen && (
-                        <QualitativeAnalysisCard
-                          result={qualitativeResult}
-                          reanalyzing={qualitativeLoading}
-                          audience="analyst"
-                          onReanalyze={
-                            qualitativeResult.error
-                              ? () => void analyzeQualitativeTicket(ticket.ticket_id)
-                              : undefined
-                          }
-                        />
-                      )}
-                    </div>
-                  )
-                })}
-              </div>
-            ) : (
-              <p className="mt-4 text-sm text-slate-400">
-                Nenhum ticket persistido foi encontrado para este dia.
-              </p>
-            )}
-          </div>
-        )}
-      </section>
-
-      <section id="minhas-avaliacoes" className="panel scroll-mt-24">
-        <h3 className="text-2xl font-bold">Meu desenvolvimento</h3>
-        <p className="section-subtitle">Entenda seus indicadores e consulte as avaliações e evidências disponíveis.</p>
-        {!loading && metrics && !metrics.erro && accumulated && <ChatPerformanceDiagnosticPanel diagnostic={diagnostic} />}
-        {!loading && !metrics?.erro && isOfficialClickDeskSource(metrics?.source) && monthStart>='2026-11-01' && (
-          <details className="mt-4 rounded-lg border border-white/10 p-3">
-            <summary className="cursor-pointer text-sm font-semibold">Avaliações neutras · auditoria e critérios</summary>
-            <ChatNeutralReviews start={monthStart} end={monthEnd} analystId={analyst?.id} />
-          </details>
-        )}
+      <section id="minhas-avaliacoes" className="scroll-mt-24">
         <AnalystReviews key={`${analyst.id}:${monthStart}:${monthEnd}`} start={monthStart} end={monthEnd} analystId={analyst.id}
-        onAnalyze={(id) => void analyzeQualitativeTicket(id)} loadingTicketId={qualitativeLoadingTicketId}
-        renderAnalysis={(id) => qualitativeByTicket[id] && openQualitativeTicketId === id ? <QualitativeAnalysisCard result={qualitativeByTicket[id]} reanalyzing={qualitativeLoadingTicketId === id} audience="analyst" /> : null} />
+          onAnalyze={(id) => void analyzeQualitativeTicket(id)} loadingTicketId={qualitativeLoadingTicketId}
+          renderAnalysis={(id) => qualitativeByTicket[id] && openQualitativeTicketId === id ? <QualitativeAnalysisCard result={qualitativeByTicket[id]} reanalyzing={qualitativeLoadingTicketId === id} audience="analyst" /> : null} />
       </section>
-      <details id="minha-evolucao" className={loading ? 'hidden' : 'panel scroll-mt-24'}>
-        <summary className="cursor-pointer text-lg font-bold text-slate-100">Histórico mensal · ClickDesk <span className="ml-2 text-xs font-normal text-slate-400">Consultar evolução</span></summary>
-        <p className="section-subtitle">
-          Histórico mensal: não acompanha os filtros de dia, semana ou intervalo acima. O mês atual mostra o acumulado até a última atualização; meses fechados mantêm o resultado aprovado.
-        </p>
-
-        {history?.erro ? (
-          <p className="mt-5 rounded-lg border border-amber-300/20 bg-amber-300/5 p-4 text-sm text-amber-100">
-            {history.erro}
-          </p>
-        ) : historyPoints.length ? (
-          <div className="mt-5 space-y-5">
-            <div className="grid gap-4 lg:grid-cols-3">
-              <TrendLineChart
-                label="CSAT mensal"
-                points={historyPoints.map((item) => ({
-                  label: item.label.replace(' de ', '/'),
-                  value: item.csat ?? 0,
-                }))}
-                suffix="%"
-                singlePointLabel="Apenas uma competência disponível no histórico."
-                latestPointLabel="Última competência"
-                highlightedPointLabel="Competência destacada"
-              />
-              <TrendLineChart
-                label="% de avaliações mensal"
-                points={historyPoints.map((item) => ({
-                  label: item.label.replace(' de ', '/'),
-                  value: item.review_percentage ?? 0,
-                }))}
-                suffix="%"
-                goal={25}
-                goalLabel="Meta"
-                singlePointLabel="Apenas uma competência disponível no histórico."
-                latestPointLabel="Última competência"
-                highlightedPointLabel="Competência destacada"
-              />
-              <TrendLineChart
-                label="Atendimentos mensais"
-                points={historyPoints.map((item) => ({
-                  label: item.label.replace(' de ', '/'),
-                  value: item.attendances,
-                }))}
-                singlePointLabel="Apenas uma competência disponível no histórico."
-                latestPointLabel="Última competência"
-                highlightedPointLabel="Competência destacada"
-              />
-            </div>
-
-            <div className="space-y-3">
-              {[...historyPoints].reverse().map((item) => (
-                <div
-                  key={item.month}
-                  className="rounded-lg border border-white/10 bg-slate-950/35 p-4"
-                >
-                  <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <strong>{item.label}</strong>
-                        <span
-                          className={`rounded-md border px-2 py-1 text-[11px] font-semibold ${
-                            item.source === 'official'
-                              ? 'border-emerald-400/20 bg-emerald-400/5 text-emerald-200'
-                              : 'border-cyan-400/20 bg-cyan-400/5 text-cyan-200'
-                          }`}
-                        >
-                          {item.source === 'official' ? 'Oficial' : 'Em andamento'}
-                        </span>
-                      </div>
-                      <p className="mt-1 text-xs text-slate-500">
-                        {item.source === 'official'
-                          ? 'Resultado mensal preservado'
-                          : isOfficialClickDeskSource(item.metric_source) ? 'Relatório ClickDesk do período · última atualização' : 'Base de autoria humana · escopo diferente do relatório'}
-                      </p>
-                    </div>
-                    <div className="grid grid-cols-3 gap-4 text-right">
-                      <div>
-                        <p className="text-xs text-slate-500">CSAT</p>
-                        <strong>
-                          {item.csat === null ? '—' : formatChatPercent(item.csat)}
-                        </strong>
-                      </div>
-                      <div>
-                        <p className="text-xs text-slate-500">Avaliações</p>
-                        <strong>
-                          {item.review_percentage === null
-                            ? '—'
-                            : formatChatPercent(item.review_percentage)}
-                        </strong>
-                      </div>
-                      <div>
-                        <p className="text-xs text-slate-500">Atendimentos</p>
-                        <strong>{formatChatCount(item.attendances)}</strong>
-                        <p className="mt-2 text-xs text-slate-400">{item.reviews} avaliações · {item.positive_reviews} boas · {item.negative_reviews} ruins</p>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        ) : (
-          <EmptyState text="Seu histórico ClickDesk será formado a partir das competências disponíveis." />
-        )}
-      </details>
+      <section id="minha-evolucao" className="panel scroll-mt-24">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h3 className="text-xl font-bold">Minha evolução</h3>
+          <label className="text-sm text-slate-400">Indicador <select className="form-input ml-2" value={evolutionMetric} onChange={event=>setEvolutionMetric(event.target.value as typeof evolutionMetric)}>
+            <option value="csat">CSAT</option><option value="attendances">Atendimentos</option><option value="review_percentage">% de avaliações</option>
+          </select></label>
+        </div>
+        <p className="section-subtitle">Competências ClickDesk disponíveis em {monthKey.slice(0,4)}. Mês em andamento é parcial; lacunas não representam zero.</p>
+        {history?.erro?<p role="status" className="mt-4 text-sm text-amber-100">{history.erro}</p>:loading?<p role="status" className="mt-4 text-sm text-slate-400">Consultando histórico...</p>:evolutionPoints.length>0?<div className="mt-4"><TrendLineChart key={evolutionMetric+':'+monthKey.slice(0,4)} label={evolutionLabel} points={evolutionPoints} suffix={evolutionMetric==='attendances'?'':'%'} goal={evolutionMetric==='review_percentage'?25:undefined} singlePointLabel="Apenas uma competência com dados disponíveis." latestPointLabel="Última competência disponível" highlightedPointLabel="Competência selecionada" /></div>:<EmptyState text="Ainda não há histórico oficial disponível para este indicador e ano."/>}
+      </section>
+      <section id="meu-desenvolvimento" className="panel scroll-mt-24">
+        <h3 className="text-xl font-bold">Meu desenvolvimento</h3>
+        <p className="section-subtitle">Acompanhe os pontos de atenção dos seus indicadores e as orientações disponíveis nas avaliações.</p>
+        {!loading && metrics && !metrics.erro && accumulated && <ChatPerformanceDiagnosticPanel diagnostic={diagnostic} />}
+        {!loading && !metrics?.erro && isOfficialClickDeskSource(metrics?.source) && monthStart>='2026-11-01' && <ChatNeutralReviews start={monthStart} end={monthEnd} analystId={analyst.id} />}
+      </section>
 
       {legacySeries.length > 0 && (
         <details id="historico-anterior" className="panel chat-legacy-analyst-history">

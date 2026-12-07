@@ -1,0 +1,23 @@
+name: Chat analyst panel regression
+on:
+  push:
+    branches: [fix/chat-analyst-panel-simplification]
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install locked dependencies
+        run: npm ci --ignore-scripts
+      - name: Validate individual access and original reviews
+        run: node --experimental-transform-types --test tests/chat-production-reviews.test.mts tests/chat-user-access.test.mts tests/chat-analyst-neutral-feedback.test.mts
+      - name: Typecheck
+        run: npx --no-install tsc --noEmit
