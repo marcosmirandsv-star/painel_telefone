@@ -2,7 +2,7 @@ import {createClient} from '@supabase/supabase-js'
 import {ApiError,authorizeClickDeskSessionClient,handle,json,bearer} from '@/lib/chat-integration-server'
 import {isChatProductionEnabled} from '@/lib/chat-production-gate'
 import {productionReadAdmin} from '@/lib/clickdesk-final-owner-server'
-import {reconcileStructuredAuditTranscript} from '@/lib/neutral-audit-transcript'
+import {reconcileStructuredAuditTranscript,readStructuredAuditMessages,parseAuditMessages} from '@/lib/neutral-audit-transcript'
 import {requestNeutralAuditModel} from '@/lib/neutral-audit-provider'
 import {NEUTRAL_AUDIT_PROMPT_VERSION,auditPrompt,hashTranscript,validateAudit} from '@/lib/neutral-intelligent-audit'
 
@@ -70,23 +70,34 @@ export async function GET(request:Request){return handle(async()=>{
   if(profile.error||String(profile.data?.role).toLowerCase()!=='master')throw new ApiError(403,'Diagnóstico reservado ao Master.')
   const key=process.env.CLICKDESK_API_KEY?.trim(),account=process.env.CLICKDESK_ACCOUNT_ID?.trim()
   if(!key||!account)throw new ApiError(503,'ClickDesk indisponível.')
-  const shape=(value:unknown,depth=0):unknown=>{
-   if(typeof value==='string')return {type:'string',length:value.length,message_markers:(value.match(/^\[\d{2}\/\d{2}\/\d{4} \d{2}:\d{2}/gm)??[]).length}
-   if(value===null||typeof value!=='object')return {type:value===null?'null':typeof value}
-   if(depth>=6)return {type:Array.isArray(value)?'array':'object',length:Array.isArray(value)?value.length:undefined}
-   if(Array.isArray(value))return {type:'array',length:value.length,first:shape(value[0],depth+1),last:shape(value.at(-1),depth+1)}
-   return {type:'object',fields:Object.entries(value).slice(0,40).map(([k,v])=>({key:/^[a-zA-Z_][a-zA-Z0-9_]{0,60}$/.test(k)?k:'[dynamic]',shape:shape(v,depth+1)}))}
+  // Read-only pilot: exercise the same reconciliation used in the audit,
+  // returning only aggregate integrity checks, never conversation content.
+  const load=async(suffix:string)=>{
+   const response=await fetch('https://api.desk.click.app/api/v1/tickets/1137819'+suffix,{headers:{Authorization:'Bearer '+key,'X-Account-Id':account,Accept:'application/json'},cache:'no-store',signal:AbortSignal.timeout(25000)})
+   if(!response.ok)throw Error('source_http_'+response.status)
+   const raw=await response.text()
+   try{return JSON.parse(raw)}catch{if(suffix==='/transcript'&&response.headers.get('content-type')?.includes('text/plain'))return raw;throw Error('transcript_shape_unverified')}
   }
-  const results=[]
-  for(const suffix of ['/transcript','']){
-   const response=await fetch('https://api.desk.click.app/api/v1/tickets/1137819'+suffix,{headers:{Authorization:'Bearer '+key,'X-Account-Id':account,Accept:'application/json'},cache:'no-store',signal:AbortSignal.timeout(25000)}).catch(()=>null)
-   if(!response){results.push({suffix,status:0});continue}
-   const raw=await response.text().catch(()=>'')
-   let payload:unknown=raw
-   try{payload=JSON.parse(raw)}catch{}
-   results.push({suffix,status:response.status,bytes:Buffer.byteLength(raw),shape:response.ok?shape(payload):null})
+  try{
+   const [payload,reference]=await Promise.all([load(''),load('/transcript')])
+   const structured=readStructuredAuditMessages(payload,'1137819')
+   const rendered=reconcileStructuredAuditTranscript(payload,reference,'1137819')
+   const parsed=parseAuditMessages(rendered)
+   return json({ticket_id:'1137819',integrity:'count_and_render_validated',
+    structured_messages:structured.length,unique_message_ids:new Set(structured.map(m=>m.id)).size,
+    reference_messages:typeof reference==='string'?parseAuditMessages(reference).length:0,
+    rendered_messages:parsed.length,rendered_characters:rendered.length,
+    reference_characters:typeof reference==='string'?reference.length:0,
+    attachment_count:structured.reduce((n,m)=>n+m.attachmentCount,0),
+    chronological:structured.every((m,i)=>i===0||Date.parse(m.createdAt)>=Date.parse(structured[i-1].createdAt)),
+    rendered_timestamps_match:parsed.every((m,i)=>m.time===structured[i].time),
+    distinct_author_types:new Set(structured.map(m=>m.authorType)).size,
+    distinct_visibility_types:new Set(structured.map(m=>m.visibility)).size,
+    writes:0,model_calls:0})
+  }catch(e){
+   const code=e instanceof Error?e.message:'unknown'
+   return json({ticket_id:'1137819',integrity:'failed',error:/^(transcript_shape_unverified|transcript_count_mismatch|source_http_\d{3})$/.test(code)?code:'source_unavailable',writes:0,model_calls:0})
   }
-  return json({ticket_id:'1137819',results})
  }
  if(params.size!==2&&!(params.size===3&&params.get('status_only')==='1'))throw new ApiError(400,'Parâmetros inválidos.')
  const ticket=params.get('ticket_id'),hash=params.get('source_hash')
