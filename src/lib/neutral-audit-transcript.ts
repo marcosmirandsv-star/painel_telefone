@@ -46,3 +46,22 @@ export function hasMessageEvidence(messages: AuditMessage[], evidence: {author:s
     && m.text.includes(evidence.quote))
   return matches.length===1
 }
+
+export type StructuredAuditMessage = AuditMessage & {authorType:string;visibility:string;createdAt:string;attachmentCount:number}
+
+export function readStructuredAuditMessages(payload:unknown,ticket:string):StructuredAuditMessage[]{
+ if(!payload||typeof payload!=='object')throw Error('transcript_shape_unverified')
+ const record=payload as Record<string,unknown>
+ if(String(record.id)!==ticket||!Array.isArray(record.messages)||!record.messages.length)throw Error('transcript_shape_unverified')
+ const ids=new Set<string>()
+ const formatter=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'})
+ return record.messages.map((value:unknown)=>{
+  if(!value||typeof value!=='object')throw Error('transcript_shape_unverified')
+  const m=value as Record<string,unknown>
+  if(typeof m.id!=='number'||!Number.isSafeInteger(m.id)||ids.has(String(m.id))||typeof m.author!=='string'||!m.author.trim()||typeof m.author_type!=='string'||typeof m.visibility!=='string'||typeof m.body!=='string'||typeof m.created_at!=='string'||!/(Z|[+-]\d{2}:\d{2})$/.test(m.created_at)||!Number.isFinite(Date.parse(m.created_at))||!Array.isArray(m.attachments))throw Error('transcript_shape_unverified')
+  ids.add(String(m.id))
+  const parts=formatter.formatToParts(new Date(m.created_at))
+  const part=(type:string)=>parts.find(p=>p.type===type)?.value
+  return {id:String(m.id),author:m.author,authorType:m.author_type,visibility:m.visibility,createdAt:m.created_at,time:part('day')+'/'+part('month')+'/'+part('year')+' '+part('hour')+':'+part('minute')+':'+part('second'),text:m.body,attachmentCount:m.attachments.length}
+ }).sort((a,b)=>Date.parse(a.createdAt)-Date.parse(b.createdAt))
+}
