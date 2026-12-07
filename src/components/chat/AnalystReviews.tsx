@@ -7,6 +7,43 @@ import RatingStars,{scoreFromOriginalLabel} from './RatingStars'
 type Item={ticket_id:string;ticket_number:string;rated_at:string;sentiment:string;original_label:string;can_analyze:boolean;analysis_available?:boolean;analysis_status?:string}
 type Data={items:Item[];totals:{total:number;positive:number;negative:number}}
 
+type NeutralFeedback={available:boolean;competencies?:string;actions?:string[];excluded?:boolean}
+function NeutralFeedbackPanel({start,end,ticketId}:{start:string;end:string;ticketId:string}){
+  const [opened,setOpened]=useState(false)
+  const [feedback,setFeedback]=useState<NeutralFeedback|null>(null)
+  const [failure,setFailure]=useState('')
+  const [retry,setRetry]=useState(0)
+  useEffect(()=>{
+    if(!opened)return
+    let active=true
+    const controller=new AbortController()
+    setFeedback(null);setFailure('')
+    void(async()=>{
+      try{
+        const {data:{session}}=await supabase.auth.getSession()
+        if(!session)throw Error('Sua sessão expirou. Entre novamente.')
+        const query=new URLSearchParams({start,end,ticket_id:ticketId})
+        const response=await fetch('/api/clickdesk/my-neutral-feedback?'+query,{headers:{Authorization:'Bearer '+session.access_token},signal:controller.signal,cache:'no-store'})
+        const result=await response.json()
+        if(!response.ok)throw Error(result.erro||result.error||'Orientação indisponível.')
+        if(active)setFeedback(result)
+      }catch(error){if(active)setFailure(error instanceof Error?error.message:'Orientação indisponível.')}
+    })()
+    return()=>{active=false;controller.abort()}
+  },[opened,start,end,ticketId,retry])
+  return <div className="mt-3">
+    <button type="button" className="small-button" aria-expanded={opened} onClick={()=>{setFeedback(null);setFailure('');setOpened(value=>!value)}}>{opened?'Recolher parecer do neutro':'Ver parecer do neutro'}</button>
+    {opened&&<div className="mt-2 space-y-3 rounded-lg border border-white/10 p-3 text-sm leading-6">
+      {failure?<p role="status">{failure} <button className="small-button" type="button" onClick={()=>setRetry(value=>value+1)}>Tentar novamente</button></p>:!feedback?<p role="status">Consultando parecer registrado...</p>:!feedback.available?<p>Ainda não há orientação disponível para este neutro após a decisão da gestão.</p>:<>
+        <p className="text-xs text-slate-400">Orientação do parecer já registrado. Não é uma nova análise.</p>
+        {feedback.competencies&&<div><strong>Competências observadas</strong><p>{feedback.competencies}</p></div>}
+        {Boolean(feedback.actions?.length)&&<div><strong>Orientações práticas</strong><ul className="list-disc pl-5">{feedback.actions?.map((action,i)=><li key={i}>{action}</li>)}</ul></div>}
+        <p><strong>Decisão registrada no CSAT ajustado:</strong> {feedback.excluded?'Avaliação desconsiderada.':'Avaliação mantida.'} A nota original permanece.</p>
+      </>}
+    </div>}
+  </div>
+}
+
 export default function AnalystReviews({start,end,analystId,onAnalyze,loadingTicketId,renderAnalysis}:{
   start:string;end:string;analystId:string;onAnalyze:(id:string)=>void;loadingTicketId:string;renderAnalysis:(id:string)=>ReactNode
 }) {
@@ -103,6 +140,7 @@ export default function AnalystReviews({start,end,analystId,onAnalyze,loadingTic
         {item.can_analyze&&!item.analysis_available&&<p className="mt-2 text-xs text-slate-500">Ainda não há orientação disponível para este ticket.</p>}
         {item.analysis_available&&<p className="mt-2 text-xs text-slate-400">{item.analysis_status==='approved'?'Selecionada pela gestão para feedback.':'Orientação preliminar, ainda não selecionada pela gestão para feedback.'}</p>}
         {open===item.ticket_id&&<div className="mt-3 max-h-96 overflow-auto whitespace-pre-wrap rounded-lg bg-slate-950/60 p-3 text-sm text-slate-300" role="region" aria-label={'Conversa do ticket '+item.ticket_number}>{opening?'Carregando conversa...':conversation}</div>}
+        {category(item)==='neutral'&&<NeutralFeedbackPanel key={start+':'+end+':'+item.ticket_id} start={start} end={end} ticketId={item.ticket_id}/>}
         {renderAnalysis(item.ticket_id) && <div className="mt-3"><button type="button" className="small-button" onClick={()=>onAnalyze(item.ticket_id)}>Fechar análise</button>{renderAnalysis(item.ticket_id)}</div>}
       </div>)}</div>}
       {filtered.length>20&&<div className="mt-4 flex items-center gap-3 text-sm"><button type="button" className="small-button" disabled={page===0} onClick={()=>setPage(value=>value-1)}>Anterior</button><span>Página {page+1} de {Math.ceil(filtered.length/20)}</span><button type="button" className="small-button" disabled={(page+1)*20>=filtered.length} onClick={()=>setPage(value=>value+1)}>Próxima</button></div>}
