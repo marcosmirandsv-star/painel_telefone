@@ -116,11 +116,11 @@ export async function POST(request:Request){return handle(async()=>{
  if((input as Record<string,unknown>).mode==='preview_capture_v3'){
   if(ticket_id!=='1137819'||Object.keys(input).length!==2)throw new ApiError(404,'Piloto indisponível.')
   await authorizePreviewPilot(request)
-  const {transcript,messages,referenceComparison}=await loadNeutralAuditSource('1137819')
+  const {transcript,messages,referenceComparison,rawTranscript,presentation}=await loadNeutralAuditSource('1137819')
   const transcriptHash=hashTranscript(transcript)
-  if(messages.length!==84||transcriptHash!=='66f333d02cc72dd574a7f94e4ebf4d83ef4fb05b45949baf6e89b0739f9e0763')throw new ApiError(409,'A conversa mudou desde a validação. Piloto não executado.')
+  if(messages.length!==84||hashTranscript(rawTranscript)!=='66f333d02cc72dd574a7f94e4ebf4d83ef4fb05b45949baf6e89b0739f9e0763')throw new ApiError(409,'A conversa mudou desde a validação. Piloto não executado.')
   const prepared=buildAuditRequest({transcript,analyst:'João Pedro Santana',ratedAt:'2026-12-04T19:58:00Z'})
-  const integrity={...prepared.proof,rendered_messages:messages.length,rendered_message_content_match:true,reference:referenceComparison}
+  const integrity={...prepared.proof,rendered_messages:messages.length,rendered_message_content_match:true,presentation,raw_capture_hash:hashTranscript(rawTranscript),reference:referenceComparison}
   // Do not call the provider until any independent source discrepancy is understood.
   if(!referenceComparison.all_reference_messages_equivalent)return json({ticket_id:'1137819',status:'source_comparison_pending',prompt_version:NEUTRAL_AUDIT_PROMPT_VERSION,integrity,writes:0,model_calls:0})
   const key=process.env.GOOGLE_API_KEY??process.env.GEMINI_API_KEY
