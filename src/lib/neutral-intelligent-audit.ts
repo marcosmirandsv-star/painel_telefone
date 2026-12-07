@@ -1,3 +1,4 @@
+import {parseAuditMessages,hasMessageEvidence} from './neutral-audit-transcript'
 import {createHash} from 'node:crypto'
 
 export const NEUTRAL_AUDIT_PROMPT_VERSION='institutional-neutral-v3-20261206'
@@ -19,7 +20,7 @@ export function validateAudit(raw:unknown,transcript:string){
  const evidence=entries(x.evidence).map(e=>({author:string(e.author,120),time:string(e.time,60),quote:string(e.quote,350),interpretation:string(e.interpretation,1200)}))
  if(!evidence.length||evidence.some(e=>{
   if(e.quote.length<8||!e.interpretation||!e.author||!e.time)return true
-  return !transcript.split(/\r?\n/).some(line=>line.includes(e.quote)&&line.includes(e.time)&&line.toLocaleLowerCase('pt-BR').includes(e.author.toLocaleLowerCase('pt-BR')))
+  return !hasMessageEvidence(parseAuditMessages(transcript),e)
  }))throw Error('invalid_evidence')
  const required=['context','timeline_analysis','competencies','final_opinion','manager_reason'] as const
  if(required.some(k=>string(x[k]).length<30))throw Error('incomplete_report')
