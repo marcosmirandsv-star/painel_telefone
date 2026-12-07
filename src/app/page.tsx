@@ -1357,15 +1357,15 @@ export default function Home() {
             <button type="button" className="secondary-button mt-3" disabled={pilotStarted} onClick={async()=>{
               if(pilotStarted)return
               setPilotStarted(true)
-              setPilotResult('Executando piloto V5 em duas etapas (até duas chamadas à IA). Nenhuma decisão será registrada.')
+              setPilotResult('Comparando Gemini 3.8 Flash em uma única chamada. Nenhuma decisão será registrada.')
               try{
                 const {data}=await supabase.auth.getSession()
                 if(!data.session)throw new Error('Sessão indisponível.')
-                const response=await fetch('/api/clickdesk/neutral-intelligent',{method:'POST',headers:{Authorization:'Bearer '+data.session.access_token,'Content-Type':'application/json'},cache:'no-store',body:JSON.stringify({mode:'preview_v5_review_pilot',ticket_id:'1137819'})})
+                const response=await fetch('/api/clickdesk/neutral-intelligent',{method:'POST',headers:{Authorization:'Bearer '+data.session.access_token,'Content-Type':'application/json'},cache:'no-store',body:JSON.stringify({mode:'preview_flash_comparison',ticket_id:'1137819'})})
                 const result=await response.json()
                 setPilotResult(JSON.stringify({status:response.status,result},null,2))
               }catch{setPilotResult('Não foi possível concluir o piloto. Informe a gestão técnica; não repita automaticamente.')}
-            }}>Gerar parecer V5 em duas etapas — #1193671</button>
+            }}>Comparar Gemini 3.8 Flash — #1193671</button>
             {pilotResult && <textarea readOnly rows={24} className="mt-2 w-full" value={pilotResult}/>}
 
           </section>
