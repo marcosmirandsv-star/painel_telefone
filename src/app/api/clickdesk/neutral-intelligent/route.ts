@@ -3,7 +3,7 @@ import {ApiError,authorizeClickDeskSessionClient,handle,json,bearer} from '@/lib
 import {isChatProductionEnabled} from '@/lib/chat-production-gate'
 import {productionReadAdmin} from '@/lib/clickdesk-final-owner-server'
 import {reconcileStructuredAuditTranscript,readStructuredAuditMessages,parseAuditMessages} from '@/lib/neutral-audit-transcript'
-import {loadNeutralAuditTranscript as source} from '@/lib/neutral-audit-source-server'
+import {loadNeutralAuditTranscript as source,loadNeutralAuditSource} from '@/lib/neutral-audit-source-server'
 import {requestNeutralAuditModel} from '@/lib/neutral-audit-provider'
 import {NEUTRAL_AUDIT_PROMPT_VERSION,auditPrompt,hashTranscript,validateAudit} from '@/lib/neutral-intelligent-audit'
 
@@ -116,7 +116,7 @@ export async function POST(request:Request){return handle(async()=>{
  }
  if(reprocess!==undefined&&typeof reprocess!=='boolean')throw new ApiError(400,'Opção inválida.')
  const c=await context(request,ticket_id,source_hash)
- const transcript=await source(ticket_id as string)
+ const {transcript,messages}=await loadNeutralAuditSource(ticket_id as string)
  const transcriptHash=hashTranscript(transcript)
  const claim=await c.admin.rpc('claim_clickdesk_neutral_audit',{
   p_ticket:ticket_id,p_source_hash:source_hash,p_transcript_hash:transcriptHash,p_prompt_version:NEUTRAL_AUDIT_PROMPT_VERSION,
@@ -149,7 +149,7 @@ export async function POST(request:Request){return handle(async()=>{
   if(candidate?.finishReason!=='STOP')throw Error('provider_incomplete')
   const content=(candidate?.content?.parts??[]).filter((part:{thought?:boolean})=>!part.thought).map((part:{text?:string})=>part.text??'').join('')
   await phase('validating_report')
-  const report=validateAudit(JSON.parse(content),transcript)
+  const report=validateAudit(JSON.parse(content),transcript,messages)
   if(hashTranscript(await source(ticket_id as string))!==transcriptHash)throw Error('source_changed')
   const saved=await finish(report,model,null)
   if(saved.error||saved.data!==true)throw Error('source_changed')
