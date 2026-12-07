@@ -24,3 +24,30 @@ test('não atribui frase da IA ao analista no mesmo horário',()=>{
  const altered={...valid,evidence:[{author:'Analista',time:'29/11/2026 18:07',quote:'Vou verificar o problema.',interpretation:'Frase indevidamente atribuída.'}]}
  assert.throws(()=>validateAudit(altered,mixed),/invalid_evidence/)
 })
+
+test('valida os cinco fundamentos de decisão sem confundir ausência de culpa com exclusão',()=>{
+ const cases=[
+ ['human_contribution','partial','retain'],
+ ['human_contribution','yes','retain'],
+ ['insufficient_exclusion_evidence','not_identified','retain'],
+ ['system','not_identified','exclude_system'],
+ ['external','not_identified','exclude_external'],
+ ['mixed_nonhuman','not_identified','exclude_mixed'],
+ ] as const
+ for(const [decision_basis,analyst_responsibility,recommendation] of cases){
+  const report={...valid,classification:{...valid.classification,decision_basis,analyst_responsibility,recommendation}}
+  assert.equal(validateAudit(report,transcript).classification.recommendation,recommendation)
+ }
+})
+test('rejeita exclusão com contribuição humana e retenção sem fundamento correspondente',()=>{
+ for(const [decision_basis,analyst_responsibility,recommendation] of [
+ ['human_contribution','partial','exclude_system'],
+ ['mixed_nonhuman','partial','exclude_mixed'],
+ ['system','not_identified','retain'],
+ ['insufficient_exclusion_evidence','yes','retain'],
+ ['human_contribution','not_identified','retain'],
+ ]){
+  const report={...valid,classification:{...valid.classification,decision_basis,analyst_responsibility,recommendation}}
+  assert.throws(()=>validateAudit(report,transcript),/invalid_recommendation|invalid_responsibility/)
+ }
+})
