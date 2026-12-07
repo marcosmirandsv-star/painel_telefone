@@ -22,11 +22,11 @@ export const chatManagementNavigation: PerformanceNavGroup[] = [
 
 export const chatAnalystNavigation: PerformanceNavGroup[] = [
   { label: 'Meu acompanhamento', items: [
-    { id: 'my-result', label: 'Meu resultado', description: 'Metas e indicadores pessoais', icon: 'activity', href: '#meu-resultado' },
-    { id: 'my-ranking', label: 'Meu ranking', description: 'Posição e critérios do pódio', icon: 'target', href: '#meu-ranking' },
-    { id: 'my-days', label: 'Meus dias', description: 'Atendimentos por data', icon: 'calendar', href: '#minha-rotina' },
-    { id: 'my-ratings', label: 'Meu desenvolvimento', description: 'Avaliações e leitura dos tickets', icon: 'message', href: '#minhas-avaliacoes' },
-    { id: 'my-history', label: 'Minha evolução', description: 'Comparar competências ClickDesk', icon: 'chart', href: '#minha-evolucao' },
+    { id: 'my-result', label: 'Minha performance', description: 'Meus resultados e metas', icon: 'activity', href: '#meu-resultado' },
+    { id: 'my-ratings', label: 'Minhas avaliações', description: 'Notas e atendimentos', icon: 'clipboard', href: '#minhas-avaliacoes' },
+    { id: 'my-history', label: 'Minha evolução', description: 'Resultados ao longo do tempo', icon: 'chart', href: '#minha-evolucao' },
+    { id: 'my-development', label: 'Meu desenvolvimento', description: 'Orientações e oportunidades', icon: 'message', href: '#meu-desenvolvimento' },
+    { id: 'my-ranking', label: 'Pódio', description: 'Minha posição e critérios', icon: 'trophy', href: '#meu-ranking' },
   ] },
   { label: 'Consulta histórica', items: [
     { id: 'prior-history', label: 'Histórico anterior', description: 'Zendesk antes da migração', icon: 'history', href: '#historico-anterior' },
@@ -179,11 +179,11 @@ export const chatManagementHelp: Record<string, PerformancePageHelp> = {
 export const chatAnalystHelp: PerformancePageHelp = {
   category: 'Espaço individual',
   title: 'Seu desempenho e seu desenvolvimento',
-  summary: 'Este espaço mostra exclusivamente seus indicadores, avaliações, dias de atendimento e histórico. Use as análises de tickets para aprender o que repetir e o que melhorar.',
+  summary: 'Acompanhe seus indicadores, avaliações e evolução. Consulte as orientações disponíveis para seu desenvolvimento.',
   howTo: [
     'Escolha a competência e o intervalo para atualizar seus resultados.',
     'Consulte CSAT e participação nas avaliações antes de interpretar a quantidade atendida.',
-    'Abra uma avaliação ou um dia específico para examinar seus tickets e a orientação de CX.',
+    'Selecione um tipo de avaliação para consultar os tickets correspondentes e as orientações disponíveis.',
   ],
   fields: [
     { label: 'Competência', meaning: 'Mês que você deseja consultar. Os resultados do mês atual ainda podem mudar.' },
