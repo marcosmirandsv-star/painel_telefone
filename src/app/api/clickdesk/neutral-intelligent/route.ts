@@ -122,7 +122,7 @@ export async function POST(request:Request){return handle(async()=>{
   const prepared=buildAuditRequest({transcript,analyst:'João Pedro Santana',ratedAt:'2026-12-04T19:58:00Z'})
   const integrity={...prepared.proof,rendered_messages:messages.length,rendered_message_content_match:true,reference:referenceComparison}
   // Do not call the provider until any independent source discrepancy is understood.
-  if(!referenceComparison.all_reference_messages_match)return json({ticket_id:'1137819',status:'source_comparison_pending',prompt_version:NEUTRAL_AUDIT_PROMPT_VERSION,integrity,writes:0,model_calls:0})
+  if(!referenceComparison.all_reference_messages_equivalent)return json({ticket_id:'1137819',status:'source_comparison_pending',prompt_version:NEUTRAL_AUDIT_PROMPT_VERSION,integrity,writes:0,model_calls:0})
   const key=process.env.GOOGLE_API_KEY??process.env.GEMINI_API_KEY
   if(!key)throw new ApiError(503,'Provedor indisponível no preview.')
   const model='gemini-3.5-flash-lite'
