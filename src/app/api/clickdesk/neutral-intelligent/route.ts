@@ -54,6 +54,30 @@ async function latest(admin:ReturnType<typeof productionReadAdmin>,ticket:string
 
 export async function GET(request:Request){return handle(async()=>{
  const params=new URL(request.url).searchParams
+ if(params.get('source_diagnostic')==='1'){
+  if(process.env.VERCEL_ENV!=='preview'||params.size!==2||params.get('ticket_id')!=='1137819')throw new ApiError(404,'Diagnóstico indisponível.')
+  const access=await authorizeClickDeskSessionClient(request)
+  if(!access.isManagement)throw new ApiError(403,'Diagnóstico reservado à gestão.')
+  const key=process.env.CLICKDESK_API_KEY?.trim(),account=process.env.CLICKDESK_ACCOUNT_ID?.trim()
+  if(!key||!account)throw new ApiError(503,'ClickDesk indisponível.')
+  const shape=(value:unknown,depth=0):unknown=>{
+   if(typeof value==='string')return {type:'string',length:value.length,message_markers:(value.match(/^\[\d{2}\/\d{2}\/\d{4} \d{2}:\d{2}/gm)??[]).length}
+   if(value===null||typeof value!=='object')return {type:value===null?'null':typeof value}
+   if(depth>=6)return {type:Array.isArray(value)?'array':'object',length:Array.isArray(value)?value.length:undefined}
+   if(Array.isArray(value))return {type:'array',length:value.length,first:shape(value[0],depth+1),last:shape(value.at(-1),depth+1)}
+   return {type:'object',fields:Object.entries(value).slice(0,40).map(([k,v])=>({key:/^[a-zA-Z_][a-zA-Z0-9_]{0,60}$/.test(k)?k:'[dynamic]',shape:shape(v,depth+1)}))}
+  }
+  const results=[]
+  for(const suffix of ['/transcript','']){
+   const response=await fetch('https://api.desk.click.app/api/v1/tickets/1137819'+suffix,{headers:{Authorization:'Bearer '+key,'X-Account-Id':account,Accept:'application/json'},cache:'no-store',signal:AbortSignal.timeout(25000)}).catch(()=>null)
+   if(!response){results.push({suffix,status:0});continue}
+   const raw=await response.text().catch(()=>'')
+   let payload:unknown=raw
+   try{payload=JSON.parse(raw)}catch{}
+   results.push({suffix,status:response.status,bytes:Buffer.byteLength(raw),shape:response.ok?shape(payload):null})
+  }
+  return json({ticket_id:'1137819',results})
+ }
  if(params.size!==2&&!(params.size===3&&params.get('status_only')==='1'))throw new ApiError(400,'Parâmetros inválidos.')
  const ticket=params.get('ticket_id'),hash=params.get('source_hash')
  const c=await context(request,ticket,hash)
