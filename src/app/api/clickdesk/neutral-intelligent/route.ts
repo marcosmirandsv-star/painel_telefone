@@ -2,6 +2,7 @@ import {ApiError,authorizeClickDeskSessionClient,handle,json} from '@/lib/chat-i
 import {isChatProductionEnabled} from '@/lib/chat-production-gate'
 import {productionReadAdmin} from '@/lib/clickdesk-final-owner-server'
 import {extractTranscriptText} from '@/lib/clickdesk-qualitative'
+import {requestNeutralAuditModel} from '@/lib/neutral-audit-provider'
 import {NEUTRAL_AUDIT_PROMPT_VERSION,auditPrompt,hashTranscript,validateAudit} from '@/lib/neutral-intelligent-audit'
 
 export const runtime='nodejs'
@@ -110,11 +111,10 @@ export async function POST(request:Request){return handle(async()=>{
   if(!key)throw Error('provider_unavailable')
   model=process.env.GEMINI_MODEL??'gemini-3.5-flash-lite'
   await phase('analyzing_evidence')
-  const response=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(model)+':generateContent',{
-   method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key},signal:AbortSignal.timeout(180000),
-   body:JSON.stringify({contents:[{role:'user',parts:[{text:auditPrompt({transcript,analyst:c.analyst,ratedAt:c.rating.rated_at})}]}],generationConfig:{responseMimeType:'application/json',maxOutputTokens:7000}}),
-  })
-  if(!response.ok)throw Error('provider_http_'+response.status)
+  const response=await requestNeutralAuditModel(
+   'https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(model)+':generateContent',
+   key,JSON.stringify({contents:[{role:'user',parts:[{text:auditPrompt({transcript,analyst:c.analyst,ratedAt:c.rating.rated_at})}]}],generationConfig:{responseMimeType:'application/json',maxOutputTokens:7000}})
+  )
   const payload=await response.json()
   const candidate=payload?.candidates?.[0]
   if(candidate?.finishReason!=='STOP')throw Error('provider_incomplete')
