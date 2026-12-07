@@ -1,13 +1,13 @@
-import {parseAuditMessages,hasMessageEvidence} from './neutral-audit-transcript'
+import {parseAuditMessages,hasMessageEvidence,type AuditMessage} from './neutral-audit-transcript'
 import {createHash} from 'node:crypto'
 
-export const NEUTRAL_AUDIT_PROMPT_VERSION='institutional-neutral-v3-20261206'
+export const NEUTRAL_AUDIT_PROMPT_VERSION='institutional-neutral-v4-20261207'
 export const hashTranscript=(text:string)=>createHash('sha256').update(text).digest('hex')
 const record=(v:unknown):Record<string,unknown>=>v&&typeof v==='object'&&!Array.isArray(v)?v as Record<string,unknown>:{}
 const string=(v:unknown,max=8000)=>typeof v==='string'?v.trim().slice(0,max):''
 const entries=(v:unknown,max=25)=>Array.isArray(v)?v.slice(0,max).map(x=>record(x)):[]
 
-export function validateAudit(raw:unknown,transcript:string){
+export function validateAudit(raw:unknown,transcript:string,structuredMessages?:AuditMessage[]){
  const x=record(raw),classification=record(x.classification),responsibilities=record(x.responsibilities)
  const recommendation=classification.recommendation
  if(!['retain','exclude_system','exclude_external','exclude_mixed'].includes(String(recommendation)))throw Error('invalid_recommendation')
@@ -17,7 +17,7 @@ export function validateAudit(raw:unknown,transcript:string){
  if(typeof basis!=='string'||!Object.prototype.hasOwnProperty.call(expected,basis)||expected[basis]!==recommendation)throw Error('invalid_recommendation')
  if((classification.analyst_responsibility==='not_identified')===(basis==='human_contribution'))throw Error('invalid_responsibility')
  if(string(classification.decision_basis_reason).length<30)throw Error('incomplete_report')
- const messages=parseAuditMessages(transcript)
+ const messages=structuredMessages??parseAuditMessages(transcript)
  const evidence=entries(x.evidence).map(e=>({author:string(e.author,120),time:string(e.time,60),quote:string(e.quote,350),interpretation:string(e.interpretation,1200)}))
  if(!evidence.length||evidence.some(e=>{
   if(e.quote.length<8||!e.interpretation||!e.author||!e.time)return true
@@ -63,7 +63,7 @@ EXEMPLOS SINTÉTICOS DE CALIBRAÇÃO (não são evidências do ticket atual):
 - Se houver somente nota neutra e conversa sem evidência suficiente de causa externa nem contribuição humana, manter sem imputar culpa.
 Exemplos não determinam resultado por semelhança superficial; use exclusivamente a conversa atual como evidência. Cite evidências favoráveis e desfavoráveis relevantes, inclusive a pergunta imediatamente anterior a respostas ambíguas. Não use uma resposta isolada como prova de orientação técnica. Não force número mínimo de citações quando a conversa não o permite.
 
-Produza auditoria rica e proporcional à conversa, com classificação executiva, resumo contextualizado, cronologia e intervalos, evidências literais (cada quote substring exata da transcrição), competências observáveis, responsabilidades, ações para analista/gestão/operação/produto, parecer fundamentado e justificativa gerencial pronta. Horários citados apenas quando presentes na fonte. Não exponha raciocínio interno privado.
+Use português brasileiro formal, revise ortografia, concordância e pontuação do parecer, sem corrigir a grafia das citações literais. Não exiba códigos internos de classificação na narrativa; traduza-os para linguagem gerencial. Horários da transcrição estruturada estão em Brasília; cite data, hora, minuto e segundo exatamente como fornecidos, não reconverta fuso. Metadados de ID, tipo, visibilidade e contagem de anexos não são falas; não os cite como evidência textual. Não afirme ter lido anexos não disponibilizados. Confira valores, unidades, diferenças, percentuais e sentido das comparações aritméticas antes de julgar orientação técnica; diferencie valor maior de menor, cálculo demonstrável de hipótese e erro confirmado de divergência relatada. Se não houver elementos suficientes para verificar uma conta, declare a limitação.\n\nProduza auditoria rica e proporcional à conversa, com classificação executiva, resumo contextualizado, cronologia e intervalos, evidências literais (cada quote substring exata da transcrição), competências observáveis, responsabilidades, ações para analista/gestão/operação/produto, parecer fundamentado e justificativa gerencial pronta. Horários citados apenas quando presentes na fonte. Não exponha raciocínio interno privado.
 
 Responda exclusivamente JSON com este formato: {"classification":{"recommendation":"<valor da matriz>","analyst_responsibility":"<valor da matriz>","decision_basis":"<valor da matriz>","decision_basis_reason":"...","primary_cause":"...","secondary_factors":"..."},"context":"...","timeline_analysis":"...","timeline":[{"time":"...","actor":"...","event":"...","elapsed":"..."}],"evidence":[{"author":"...","time":"...","quote":"trecho literal","interpretation":"..."}],"competencies":"...","responsibilities":{"analyst":"...","ai":"...","operation":"...","product":"...","customer":"..."},"actions":[{"owner":"analista|gestão|operação|produto","action":"..."}],"final_opinion":"...","manager_reason":"..."}.
 
