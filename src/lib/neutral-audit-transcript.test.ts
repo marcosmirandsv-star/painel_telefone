@@ -45,7 +45,11 @@ test('structured source preserves long and repeated messages and converts UTC',(
  assert.ok(rendered.length>30000)
  assert.equal(parsed.length,4)
  assert.equal(parsed[0].time,'04/12/2026 14:58:00')
- assert.equal(parsed[1].text,parsed[2].text)
+ const structured=buildStructuredAuditSource({id:1137819,messages},reference,'1137819')
+ assert.equal(structured.messages[1].text,structured.messages[2].text)
+ assert.notEqual(structured.messages[1].id,structured.messages[2].id)
+ assert.ok(parsed[1].text.includes('id=2;'))
+ assert.ok(parsed[2].text.includes('id=3;'))
  assert.ok(parsed[3].text.includes('Resposta final'))
 })
 test('rejects duplicate ids, wrong ticket, missing timezone and count mismatch',()=>{
