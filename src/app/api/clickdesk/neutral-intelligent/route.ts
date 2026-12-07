@@ -5,7 +5,7 @@ import {productionReadAdmin} from '@/lib/clickdesk-final-owner-server'
 import {reconcileStructuredAuditTranscript,readStructuredAuditMessages,parseAuditMessages} from '@/lib/neutral-audit-transcript'
 import {loadNeutralAuditTranscript as source,loadNeutralAuditSource} from '@/lib/neutral-audit-source-server'
 import {requestNeutralAuditModel} from '@/lib/neutral-audit-provider'
-import {NEUTRAL_AUDIT_PROMPT_VERSION,auditPrompt,hashTranscript,validateAudit} from '@/lib/neutral-intelligent-audit'
+import {NEUTRAL_AUDIT_PROMPT_VERSION,auditPrompt,hashTranscript,validateAudit,InvalidNeutralEvidence} from '@/lib/neutral-intelligent-audit'
 
 export const runtime='nodejs'
 export const maxDuration=300
@@ -140,7 +140,7 @@ export async function POST(request:Request){return handle(async()=>{
    return json({ticket_id:'1137819',status:'validated',prompt_version:NEUTRAL_AUDIT_PROMPT_VERSION,model,transcript_hash:transcriptHash,message_count:messages.length,writes:0,model_calls:1,report})
   }catch(e){
    const code=e instanceof Error&&/^(provider_http_\d+|provider_incomplete|invalid_recommendation|invalid_responsibility|invalid_evidence|incomplete_report|source_changed)$/.test(e.message)?e.message:'audit_failed'
-   return json({ticket_id:'1137819',status:'failed',prompt_version:NEUTRAL_AUDIT_PROMPT_VERSION,error:code,writes:0,model_calls:1})
+   return json({ticket_id:'1137819',status:'failed',prompt_version:NEUTRAL_AUDIT_PROMPT_VERSION,error:code,...(e instanceof InvalidNeutralEvidence?{evidence_failures:e.failures}:{}),writes:0,model_calls:1})
   }
  }
  if((input as Record<string,unknown>).mode==='manual_note'){
