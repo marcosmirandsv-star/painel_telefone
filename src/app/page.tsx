@@ -1357,15 +1357,15 @@ export default function Home() {
             <button type="button" className="secondary-button mt-3" disabled={pilotStarted} onClick={async()=>{
               if(pilotStarted)return
               setPilotStarted(true)
-              setPilotResult('Comparando Gemini 3.8 Flash em uma única chamada. Nenhuma decisão será registrada.')
+              setPilotResult('Conferindo a captura e o envio integral. Se a fonte coincidir, executando Gemini original em uma chamada.')
               try{
                 const {data}=await supabase.auth.getSession()
                 if(!data.session)throw new Error('Sessão indisponível.')
-                const response=await fetch('/api/clickdesk/neutral-intelligent',{method:'POST',headers:{Authorization:'Bearer '+data.session.access_token,'Content-Type':'application/json'},cache:'no-store',body:JSON.stringify({mode:'preview_flash_comparison',ticket_id:'1137819'})})
+                const response=await fetch('/api/clickdesk/neutral-intelligent',{method:'POST',headers:{Authorization:'Bearer '+data.session.access_token,'Content-Type':'application/json'},cache:'no-store',body:JSON.stringify({mode:'preview_capture_v3',ticket_id:'1137819'})})
                 const result=await response.json()
                 setPilotResult(JSON.stringify({status:response.status,result},null,2))
               }catch{setPilotResult('Não foi possível concluir o piloto. Informe a gestão técnica; não repita automaticamente.')}
-            }}>Comparar Gemini 3.8 Flash — #1193671</button>
+            }}>Validar captura integral e testar Gemini original — #1193671</button>
             {pilotResult && <textarea readOnly rows={24} className="mt-2 w-full" value={pilotResult}/>}
 
           </section>
