@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {extractNeutralAuditTranscript,parseAuditMessages,hasMessageEvidence} from './neutral-audit-transcript'
+import {extractNeutralAuditTranscript,parseAuditMessages,hasMessageEvidence,readStructuredAuditMessages,reconcileStructuredAuditTranscript} from './neutral-audit-transcript'
 
 test('preserves long conversation, repeated messages and final human reply',()=>{
  const source='[03/12/2026 13:52] Sistema: '+ 'orientação '.repeat(3500)+'\n[03/12/2026 13:53] Cliente: Ainda não resolveu\n[03/12/2026 13:54] Cliente: Ainda não resolveu\n[04/12/2026 17:58] Analista: Vou verificar o problema.'
@@ -34,4 +34,24 @@ test('rejects ambiguous repeated evidence across dates and empty quotes',()=>{
  assert.equal(hasMessageEvidence(messages,{author:'Analista',time:'19:36',quote:'Vou verificar.'}),false)
  assert.equal(hasMessageEvidence(messages,{author:'Analista',time:'04/12/2026 19:36',quote:'Vou verificar.'}),true)
  assert.equal(hasMessageEvidence(messages,{author:'Analista',time:'04/12/2026 19:36',quote:''}),false)
+})
+
+const fixture=(id:number,body:string)=>({id,body,created_at:'2026-12-04T17:58:00.000000Z',author:'Analista',author_type:'agent',visibility:'public',attachments:[]})
+test('structured source preserves long and repeated messages and converts UTC',()=>{
+ const messages=[fixture(1,'orientação '.repeat(3500)),fixture(2,'Repetida'),fixture(3,'Repetida'),fixture(4,'Resposta final')]
+ const reference=messages.map(m=>'[04/12/2026 17:58] Analista: '+m.body).join('\n')
+ const rendered=reconcileStructuredAuditTranscript({id:1137819,messages},reference,'1137819')
+ const parsed=parseAuditMessages(rendered)
+ assert.ok(rendered.length>30000)
+ assert.equal(parsed.length,4)
+ assert.equal(parsed[0].time,'04/12/2026 14:58:00')
+ assert.equal(parsed[1].text,parsed[2].text)
+ assert.ok(parsed[3].text.includes('Resposta final'))
+})
+test('rejects duplicate ids, wrong ticket, missing timezone and count mismatch',()=>{
+ const m=fixture(1,'Mensagem')
+ assert.throws(()=>readStructuredAuditMessages({id:2,messages:[m]},'1'))
+ assert.throws(()=>readStructuredAuditMessages({id:1,messages:[m,m]},'1'))
+ assert.throws(()=>readStructuredAuditMessages({id:1,messages:[{...m,created_at:'2026-12-04T17:58:00'}]},'1'))
+ assert.throws(()=>reconcileStructuredAuditTranscript({id:1,messages:[m,{...m,id:2}]},'[04/12/2026 17:58] Analista: Mensagem','1'),/transcript_count_mismatch/)
 })
