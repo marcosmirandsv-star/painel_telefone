@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {extractNeutralAuditTranscript,parseAuditMessages,hasMessageEvidence,readStructuredAuditMessages,reconcileStructuredAuditTranscript} from './neutral-audit-transcript'
+import {extractNeutralAuditTranscript,parseAuditMessages,hasMessageEvidence,readStructuredAuditMessages,reconcileStructuredAuditTranscript,buildStructuredAuditSource} from './neutral-audit-transcript'
 
 test('preserves long conversation, repeated messages and final human reply',()=>{
  const source='[03/12/2026 13:52] Sistema: '+ 'orientação '.repeat(3500)+'\n[03/12/2026 13:53] Cliente: Ainda não resolveu\n[03/12/2026 13:54] Cliente: Ainda não resolveu\n[04/12/2026 17:58] Analista: Vou verificar o problema.'
@@ -54,4 +54,13 @@ test('rejects duplicate ids, wrong ticket, missing timezone and count mismatch',
  assert.throws(()=>readStructuredAuditMessages({id:1,messages:[m,m]},'1'))
  assert.throws(()=>readStructuredAuditMessages({id:1,messages:[{...m,created_at:'2026-12-04T17:58:00'}]},'1'))
  assert.throws(()=>reconcileStructuredAuditTranscript({id:1,messages:[m,{...m,id:2}]},'[04/12/2026 17:58] Analista: Mensagem','1'),/transcript_count_mismatch/)
+})
+
+test('keeps original ids and excludes generated metadata from literal evidence',()=>{
+ const m=fixture(123,'Resposta do analista.')
+ const source=buildStructuredAuditSource({id:1,messages:[m]},'[04/12/2026 17:58] Analista: Resposta do analista.','1')
+ assert.equal(source.messages[0].id,'123')
+ assert.ok(source.transcript.includes('id=123;'))
+ assert.equal(hasMessageEvidence(source.messages,{author:'Analista',time:'04/12/2026 14:58:00',quote:'Resposta do analista.'}),true)
+ assert.equal(hasMessageEvidence(source.messages,{author:'Analista',time:'04/12/2026 14:58:00',quote:'visibilidade=public'}),false)
 })
