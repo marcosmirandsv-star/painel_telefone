@@ -1,8 +1,6 @@
-import {createClient} from '@supabase/supabase-js'
-import {ApiError,authorizeClickDeskSessionClient,handle,json,bearer} from '@/lib/chat-integration-server'
+import {ApiError,authorizeClickDeskSessionClient,handle,json} from '@/lib/chat-integration-server'
 import {isChatProductionEnabled} from '@/lib/chat-production-gate'
 import {productionReadAdmin} from '@/lib/clickdesk-final-owner-server'
-import {reconcileStructuredAuditTranscript,readStructuredAuditMessages,parseAuditMessages} from '@/lib/neutral-audit-transcript'
 import {loadNeutralAuditTranscript as source,loadNeutralAuditSource} from '@/lib/neutral-audit-source-server'
 import {requestNeutralAuditModel} from '@/lib/neutral-audit-provider'
 import {NEUTRAL_AUDIT_PROMPT_VERSION,buildAuditRequest,hashTranscript,validateAudit} from '@/lib/neutral-intelligent-audit'
@@ -38,57 +36,8 @@ async function latest(admin:ReturnType<typeof productionReadAdmin>,ticket:string
  return rows.data??[]
 }
 
-// Temporary preview-only master authorization; remove before merging.
-async function authorizePreviewPilot(request:Request){
- if(process.env.VERCEL_ENV!=='preview')throw new ApiError(404,'Diagnóstico indisponível.')
-  const url=process.env.NEXT_PUBLIC_SUPABASE_URL
-  const publicKey=process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
-  if(url!=='https://qmetbydkepfdgfqkdkai.supabase.co'||!publicKey)throw new ApiError(503,'Configuração pública do diagnóstico indisponível.')
-  const token=bearer(request,'session')
-  const client=createClient(url,publicKey,{auth:{persistSession:false,autoRefreshToken:false},global:{headers:{Authorization:'Bearer '+token}}})
-  const {data,error}=await client.auth.getUser(token)
-  if(error||!data.user)throw new ApiError(401,'Sessão inválida.')
-  const profile=await client.from('profiles').select('role').eq('id',data.user.id).maybeSingle()
-  if(profile.error||String(profile.data?.role).toLowerCase()!=='master')throw new ApiError(403,'Diagnóstico reservado ao Master.')
-
-}
-
 export async function GET(request:Request){return handle(async()=>{
  const params=new URL(request.url).searchParams
- if(params.get('source_diagnostic')==='1'){
-  if(process.env.VERCEL_ENV!=='preview'||params.size!==2||params.get('ticket_id')!=='1137819')throw new ApiError(404,'Diagnóstico indisponível.')
-  await authorizePreviewPilot(request)
-  const key=process.env.CLICKDESK_API_KEY?.trim(),account=process.env.CLICKDESK_ACCOUNT_ID?.trim()
-  if(!key||!account)throw new ApiError(503,'ClickDesk indisponível.')
-  // Read-only pilot: exercise the same reconciliation used in the audit,
-  // returning only aggregate integrity checks, never conversation content.
-  const load=async(suffix:string)=>{
-   const response=await fetch('https://api.desk.click.app/api/v1/tickets/1137819'+suffix,{headers:{Authorization:'Bearer '+key,'X-Account-Id':account,Accept:'application/json'},cache:'no-store',signal:AbortSignal.timeout(25000)})
-   if(!response.ok)throw Error('source_http_'+response.status)
-   const raw=await response.text()
-   try{return JSON.parse(raw)}catch{if(suffix==='/transcript'&&response.headers.get('content-type')?.includes('text/plain'))return raw;throw Error('transcript_shape_unverified')}
-  }
-  try{
-   const [payload,reference]=await Promise.all([load(''),load('/transcript')])
-   const structured=readStructuredAuditMessages(payload,'1137819')
-   const rendered=reconcileStructuredAuditTranscript(payload,reference,'1137819')
-   const parsed=parseAuditMessages(rendered)
-   return json({ticket_id:'1137819',integrity:'count_and_render_validated',
-    structured_messages:structured.length,unique_message_ids:new Set(structured.map(m=>m.id)).size,
-    reference_messages:typeof reference==='string'?parseAuditMessages(reference).length:0,
-    rendered_messages:parsed.length,rendered_characters:rendered.length,
-    reference_characters:typeof reference==='string'?reference.length:0,
-    attachment_count:structured.reduce((n,m)=>n+m.attachmentCount,0),
-    chronological:structured.every((m,i)=>i===0||Date.parse(m.createdAt)>=Date.parse(structured[i-1].createdAt)),
-    rendered_timestamps_match:parsed.every((m,i)=>m.time===structured[i].time),
-    distinct_author_types:new Set(structured.map(m=>m.authorType)).size,
-    distinct_visibility_types:new Set(structured.map(m=>m.visibility)).size,
-    writes:0,model_calls:0})
-  }catch(e){
-   const code=e instanceof Error?e.message:'unknown'
-   return json({ticket_id:'1137819',integrity:'failed',error:/^(transcript_shape_unverified|transcript_count_mismatch|source_http_\d{3})$/.test(code)?code:'source_unavailable',writes:0,model_calls:0})
-  }
- }
  if(params.size!==2&&!(params.size===3&&params.get('status_only')==='1'))throw new ApiError(400,'Parâmetros inválidos.')
  const ticket=params.get('ticket_id'),hash=params.get('source_hash')
  const c=await context(request,ticket,hash)
@@ -113,36 +62,6 @@ export async function POST(request:Request){return handle(async()=>{
  const input=await request.json().catch(()=>null)
  if(!input||typeof input!=='object'||Array.isArray(input))throw new ApiError(400,'Solicitação inválida.')
  const {ticket_id,source_hash,reprocess}=input as Record<string,unknown>
- if((input as Record<string,unknown>).mode==='preview_capture_v3'){
-  if(ticket_id!=='1137819'||Object.keys(input).length!==2)throw new ApiError(404,'Piloto indisponível.')
-  await authorizePreviewPilot(request)
-  const {transcript,messages,referenceComparison,rawTranscript,presentation}=await loadNeutralAuditSource('1137819')
-  const transcriptHash=hashTranscript(transcript)
-  if(messages.length!==84||hashTranscript(rawTranscript)!=='66f333d02cc72dd574a7f94e4ebf4d83ef4fb05b45949baf6e89b0739f9e0763')throw new ApiError(409,'A conversa mudou desde a validação. Piloto não executado.')
-  const prepared=buildAuditRequest({transcript,analyst:'João Pedro Santana',ratedAt:'2026-12-04T19:58:00Z'})
-  const integrity={...prepared.proof,rendered_messages:messages.length,rendered_message_content_match:true,presentation,raw_capture_hash:hashTranscript(rawTranscript),reference:referenceComparison}
-  // Do not call the provider until any independent source discrepancy is understood.
-  if(!referenceComparison.all_reference_messages_equivalent)return json({ticket_id:'1137819',status:'source_comparison_pending',prompt_version:NEUTRAL_AUDIT_PROMPT_VERSION,integrity,writes:0,model_calls:0})
-  const key=process.env.GOOGLE_API_KEY??process.env.GEMINI_API_KEY
-  if(!key)throw new ApiError(503,'Provedor indisponível no preview.')
-  const model='gemini-3.5-flash-lite'
-  try{
-   const response=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(model)+':generateContent',{
-    method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key},signal:AbortSignal.timeout(120000),body:prepared.body
-   })
-   if(!response.ok)throw Error('provider_http_'+response.status)
-   const payload=await response.json()
-   const candidate=payload?.candidates?.[0]
-   if(candidate?.finishReason!=='STOP')throw Error('provider_incomplete')
-   const content=(candidate?.content?.parts??[]).filter((part:{thought?:boolean})=>!part.thought).map((part:{text?:string})=>part.text??'').join('')
-   const report=validateAudit(JSON.parse(content),transcript,messages)
-   if(hashTranscript(await source('1137819'))!==transcriptHash)throw Error('source_changed')
-   return json({ticket_id:'1137819',status:'validated',prompt_version:NEUTRAL_AUDIT_PROMPT_VERSION,model,integrity,writes:0,model_calls:1,report})
-  }catch(e){
-   const code=e instanceof Error&&/^(provider_http_\d+|provider_incomplete|invalid_recommendation|invalid_responsibility|invalid_evidence|incomplete_report|source_changed)$/.test(e.message)?e.message:'audit_failed'
-   return json({ticket_id:'1137819',status:'failed',prompt_version:NEUTRAL_AUDIT_PROMPT_VERSION,model,error:code,integrity,writes:0,model_calls:1})
-  }
- }
  if((input as Record<string,unknown>).mode==='manual_note'){
   const note=(input as Record<string,unknown>).observation,evidence=(input as Record<string,unknown>).evidence
   const c=await context(request,ticket_id,source_hash)
@@ -153,7 +72,8 @@ export async function POST(request:Request){return handle(async()=>{
  }
  if(reprocess!==undefined&&typeof reprocess!=='boolean')throw new ApiError(400,'Opção inválida.')
  const c=await context(request,ticket_id,source_hash)
- const {transcript,messages}=await loadNeutralAuditSource(ticket_id as string)
+ const {transcript,messages,referenceComparison}=await loadNeutralAuditSource(ticket_id as string)
+ if(!referenceComparison.all_reference_messages_equivalent)throw new ApiError(503,'A integridade da conversa não pôde ser confirmada. A auditoria não foi enviada à IA.')
  const transcriptHash=hashTranscript(transcript)
  const claim=await c.admin.rpc('claim_clickdesk_neutral_audit',{
   p_ticket:ticket_id,p_source_hash:source_hash,p_transcript_hash:transcriptHash,p_prompt_version:NEUTRAL_AUDIT_PROMPT_VERSION,
@@ -187,7 +107,8 @@ export async function POST(request:Request){return handle(async()=>{
   const content=(candidate?.content?.parts??[]).filter((part:{thought?:boolean})=>!part.thought).map((part:{text?:string})=>part.text??'').join('')
   await phase('validating_report')
   const report=validateAudit(JSON.parse(content),transcript,messages)
-  if(hashTranscript(await source(ticket_id as string))!==transcriptHash)throw Error('source_changed')
+  const finalSource=await loadNeutralAuditSource(ticket_id as string)
+  if(!finalSource.referenceComparison.all_reference_messages_equivalent||hashTranscript(finalSource.transcript)!==transcriptHash)throw Error('source_changed')
   const saved=await finish(report,model,null)
   if(saved.error||saved.data!==true)throw Error('source_changed')
   return json({state:'completed',id,report})
