@@ -66,7 +66,7 @@ export function readStructuredAuditMessages(payload:unknown,ticket:string):Struc
  }).sort((a,b)=>Date.parse(a.createdAt)-Date.parse(b.createdAt))
 }
 
-export function reconcileStructuredAuditTranscript(payload:unknown,reference:unknown,ticket:string):string{
+export function buildStructuredAuditSource(payload:unknown,reference:unknown,ticket:string){
  const messages=readStructuredAuditMessages(payload,ticket)
  if(typeof reference!=='string'||parseAuditMessages(reference).length!==messages.length)throw Error('transcript_count_mismatch')
  const mask=(text:string)=>text
@@ -75,10 +75,15 @@ export function reconcileStructuredAuditTranscript(payload:unknown,reference:unk
   .replace(/\b\d{2}\.?\d{3}\.?\d{3}\/\d{4}-?\d{2}\b/g,'[cnpj]')
   .replace(/\b(?:\+?55[ \t]*)?(?:\(?\d{2}\)?[ \t]*)?(?:9[ \t]*)?\d{4}[- \t]?\d{4}\b/g,'[telefone]')
   .replace(/\b\d{8,}\b/g,'[identificador]')
- const rendered=messages.map(m=>{
+ const evidenceMessages=messages.map(m=>({...m,author:mask(m.author),text:mask(m.text)}))
+ const rendered=evidenceMessages.map(m=>{
   if(/[:\r\n]/.test(m.author)||m.author.length>160)throw Error('transcript_shape_unverified')
-  return '['+m.time+'] '+mask(m.author)+': '+mask(m.text)+'\n[Metadados: tipo='+mask(m.authorType.replace(/[\r\n]/g,' '))+'; visibilidade='+mask(m.visibility.replace(/[\r\n]/g,' '))+'; anexos='+m.attachmentCount+']'
+  return '['+m.time+'] '+m.author+': '+m.text+'\n[Metadados: id='+m.id+'; tipo='+mask(m.authorType.replace(/[\r\n]/g,' '))+'; visibilidade='+mask(m.visibility.replace(/[\r\n]/g,' '))+'; anexos='+m.attachmentCount+']'
  }).join('\n')
  if(parseAuditMessages(rendered).length!==messages.length)throw Error('transcript_shape_unverified')
- return rendered
+ return {transcript:rendered,messages:evidenceMessages}
+}
+
+export function reconcileStructuredAuditTranscript(payload:unknown,reference:unknown,ticket:string):string{
+ return buildStructuredAuditSource(payload,reference,ticket).transcript
 }
