@@ -7,7 +7,7 @@ import RatingStars,{scoreFromOriginalLabel} from './RatingStars'
 type Item={ticket_id:string;ticket_number:string;rated_at:string;sentiment:string;original_label:string;can_analyze:boolean;analysis_available?:boolean;analysis_status?:string}
 type Data={items:Item[];totals:{total:number;positive:number;negative:number}}
 
-type NeutralFeedback={available:boolean;competencies?:string;actions?:string[];excluded?:boolean}
+type NeutralFeedback={available:boolean;excluded?:boolean;analysis?:{context:string;primary_cause:string;analyst_responsibility:string;competencies:string;actions:string[];evidence:Array<{quote:string;interpretation:string}>;final_opinion:string}|null;management?:{decision:string;reason:string;decided_at:string}}
 function NeutralFeedbackPanel({start,end,ticketId}:{start:string;end:string;ticketId:string}){
   const [opened,setOpened]=useState(false)
   const [feedback,setFeedback]=useState<NeutralFeedback|null>(null)
@@ -35,17 +35,28 @@ function NeutralFeedbackPanel({start,end,ticketId}:{start:string;end:string;tick
     <button type="button" className="small-button" aria-expanded={opened} onClick={()=>{setFeedback(null);setFailure('');setOpened(value=>!value)}}>{opened?'Recolher parecer do neutro':'Ver parecer do neutro'}</button>
     {opened&&<div className="mt-2 space-y-3 rounded-lg border border-white/10 p-3 text-sm leading-6">
       {failure?<p role="status">{failure} <button className="small-button" type="button" onClick={()=>setRetry(value=>value+1)}>Tentar novamente</button></p>:!feedback?<p role="status">Consultando parecer registrado...</p>:!feedback.available?<p>Ainda não há orientação disponível para este neutro após a decisão da gestão.</p>:<>
-        <p className="text-xs text-slate-400">Orientação do parecer já registrado. Não é uma nova análise.</p>
-        {feedback.competencies&&<div><strong>Competências observadas</strong><p>{feedback.competencies}</p></div>}
-        {Boolean(feedback.actions?.length)&&<div><strong>Orientações práticas</strong><ul className="list-disc pl-5">{feedback.actions?.map((action,i)=><li key={i}>{action}</li>)}</ul></div>}
-        <p><strong>Decisão registrada no CSAT ajustado:</strong> {feedback.excluded?'Avaliação desconsiderada.':'Avaliação mantida.'} A nota original permanece.</p>
+        <section className="space-y-3" aria-label="Análise da IA">
+          <h4 className="font-semibold text-cyan-100">Análise da IA</h4>
+          {feedback.analysis?<>{feedback.analysis.context&&<div><strong>Contexto</strong><p>{feedback.analysis.context}</p></div>}
+          {feedback.analysis.primary_cause&&<div><strong>Causa identificada na análise</strong><p>{feedback.analysis.primary_cause}</p></div>}
+          {feedback.analysis.analyst_responsibility&&<div><strong>Participação do analista</strong><p>{feedback.analysis.analyst_responsibility}</p></div>}
+          {feedback.analysis.competencies&&<div><strong>Competências observadas</strong><p>{feedback.analysis.competencies}</p></div>}
+          {feedback.analysis.actions.length>0&&<div><strong>Orientações práticas</strong><ul className="list-disc pl-5">{feedback.analysis.actions.map((action,i)=><li key={i}>{action}</li>)}</ul></div>}
+          {feedback.analysis.final_opinion&&<div><strong>Conclusão da IA</strong><p>{feedback.analysis.final_opinion}</p></div>}
+          {feedback.analysis.evidence.length>0&&<details className="text-slate-300"><summary className="cursor-pointer">Evidências da conversa</summary>{feedback.analysis.evidence.map((item,i)=><blockquote key={i} className="mt-2 border-l border-cyan-300/30 pl-3"><p>“{item.quote}”</p>{item.interpretation&&<p className="text-xs text-slate-400">{item.interpretation}</p>}</blockquote>)}</details>}</>:<p>Não há análise inteligente associada à decisão registrada.</p>}
+        </section>
+        {feedback.management&&<section className="space-y-2 border-t border-white/10 pt-3" aria-label="Parecer do gestor"><h4 className="font-semibold text-slate-100">Parecer do gestor</h4>
+          <p>{feedback.management.reason||'Justificativa não disponível.'}</p>
+          <p><strong>CSAT ajustado:</strong> {feedback.excluded?'Avaliação desconsiderada.':'Avaliação mantida.'} A nota original permanece.</p>
+          <p className="text-xs text-slate-400">Decisão registrada em {new Date(feedback.management.decided_at).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'})}.</p>
+        </section>}
       </>}
     </div>}
   </div>
 }
 
 export default function AnalystReviews({start,end,analystId,onAnalyze,loadingTicketId,renderAnalysis}:{
-  start:string;end:string;analystId:string;onAnalyze:(id:string)=>void;loadingTicketId:string;renderAnalysis:(id:string)=>ReactNode
+  start:string;end:string;analystId:string;onAnalyze:(id:string)=>void;loadingTicketId:string;renderAnalysis:(id:string,category:'positive'|'negative')=>ReactNode
 }) {
   const [data,setData]=useState<Data|null>(null),[error,setError]=useState(''),[filter,setFilter]=useState('all')
   const [page,setPage]=useState(0),[open,setOpen]=useState<string|null>(null),[conversation,setConversation]=useState(''),[opening,setOpening]=useState(false)
@@ -110,7 +121,7 @@ export default function AnalystReviews({start,end,analystId,onAnalyze,loadingTic
     return()=>{cancelled=true}
   },[open,start,end,analystId])
 
-  const category=(item:Item)=>{const score=scoreFromOriginalLabel(item.original_label);return score===null?'unknown':score===3?'neutral':score>=4?'positive':'negative'}
+  const category=(item:Item):'positive'|'negative'|'neutral'|'unknown'=>{const score=scoreFromOriginalLabel(item.original_label);return score===null?'unknown':score===3?'neutral':score>=4?'positive':'negative'}
   const items=data?.items??[]
   const categories=[{key:'positive',label:'Positivas',tone:'text-emerald-200'},{key:'neutral',label:'Neutras',tone:'text-amber-200'},{key:'negative',label:'Negativas',tone:'text-rose-200'}]
   const unknown=items.filter(item=>category(item)==='unknown').length
@@ -135,13 +146,13 @@ export default function AnalystReviews({start,end,analystId,onAnalyze,loadingTic
     {data&&<>
       {!filtered.length?<p className="mt-4 text-sm text-slate-400">Nenhuma avaliação neste filtro.</p>:<div className="mt-4 space-y-3">{filtered.slice(page*20,page*20+20).map(item=><div key={item.ticket_id} className="rounded-lg border border-white/10 bg-slate-950/35 p-3">
         <div className="flex flex-wrap items-center justify-between gap-3"><div><strong>#{item.ticket_number}</strong><span className="ml-3">{scoreFromOriginalLabel(item.original_label)!==null?<RatingStars label={item.original_label}/>:<span className="text-xs text-slate-400">{item.original_label||'Nota original indisponível'}</span>}</span><p className="mt-1 text-xs text-slate-500">{new Date(item.rated_at).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'})}</p></div>
-        <div className="flex flex-wrap gap-2"><button type="button" className="small-button" aria-expanded={open===item.ticket_id} onClick={()=>{setConversation('');setOpening(true);setOpen(value=>value===item.ticket_id?null:item.ticket_id)}}>{open===item.ticket_id?'Fechar conversa':'Abrir ticket'}</button><button type="button" className="small-button" disabled={!item.can_analyze||!item.analysis_available||Boolean(loadingTicketId)} onClick={()=>onAnalyze(item.ticket_id)}>{loadingTicketId===item.ticket_id?'Carregando leitura...':'Ver orientações'}</button></div></div>
-        {!item.can_analyze&&<p className="mt-2 text-xs text-slate-500">Orientação indisponível: autoria ainda em conferência.</p>}
-        {item.can_analyze&&!item.analysis_available&&<p className="mt-2 text-xs text-slate-500">Ainda não há orientação disponível para este ticket.</p>}
-        {item.analysis_available&&<p className="mt-2 text-xs text-slate-400">{item.analysis_status==='approved'?'Selecionada pela gestão para feedback.':'Orientação preliminar, ainda não selecionada pela gestão para feedback.'}</p>}
+        <div className="flex flex-wrap gap-2"><button type="button" className="small-button" aria-expanded={open===item.ticket_id} onClick={()=>{setConversation('');setOpening(true);setOpen(value=>value===item.ticket_id?null:item.ticket_id)}}>{open===item.ticket_id?'Fechar conversa':'Abrir ticket'}</button>{(category(item)==='positive'||category(item)==='negative')&&<button type="button" className="small-button" disabled={!item.can_analyze||!item.analysis_available||Boolean(loadingTicketId)} onClick={()=>onAnalyze(item.ticket_id)}>{loadingTicketId===item.ticket_id?'Carregando leitura...':category(item)==='positive'?'O que devo manter?':'Entender avaliação'}</button>}</div></div>
+        {category(item)!=='neutral'&&!item.can_analyze&&<p className="mt-2 text-xs text-slate-500">Orientação indisponível: autoria ainda em conferência.</p>}
+        {category(item)!=='neutral'&&item.can_analyze&&!item.analysis_available&&<p className="mt-2 text-xs text-slate-500">Ainda não há orientação disponível para este ticket.</p>}
+        {category(item)!=='neutral'&&item.analysis_available&&<p className="mt-2 text-xs text-slate-400">{item.analysis_status==='approved'?'Selecionada pela gestão para feedback.':'Orientação preliminar, ainda não selecionada pela gestão para feedback.'}</p>}
         {open===item.ticket_id&&<div className="mt-3 max-h-96 overflow-auto whitespace-pre-wrap rounded-lg bg-slate-950/60 p-3 text-sm text-slate-300" role="region" aria-label={'Conversa do ticket '+item.ticket_number}>{opening?'Carregando conversa...':conversation}</div>}
         {category(item)==='neutral'&&<NeutralFeedbackPanel key={start+':'+end+':'+item.ticket_id} start={start} end={end} ticketId={item.ticket_id}/>}
-        {renderAnalysis(item.ticket_id) && <div className="mt-3"><button type="button" className="small-button" onClick={()=>onAnalyze(item.ticket_id)}>Fechar análise</button>{renderAnalysis(item.ticket_id)}</div>}
+        {(category(item)==='positive'||category(item)==='negative') && renderAnalysis(item.ticket_id,category(item)==='positive'?'positive':'negative') && <div className="mt-3"><button type="button" className="small-button" onClick={()=>onAnalyze(item.ticket_id)}>Fechar análise</button>{renderAnalysis(item.ticket_id,category(item)==='positive'?'positive':'negative')}</div>}
       </div>)}</div>}
       {filtered.length>20&&<div className="mt-4 flex items-center gap-3 text-sm"><button type="button" className="small-button" disabled={page===0} onClick={()=>setPage(value=>value-1)}>Anterior</button><span>Página {page+1} de {Math.ceil(filtered.length/20)}</span><button type="button" className="small-button" disabled={(page+1)*20>=filtered.length} onClick={()=>setPage(value=>value+1)}>Próxima</button></div>}
     </>}
