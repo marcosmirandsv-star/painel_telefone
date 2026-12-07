@@ -23,3 +23,8 @@ test('preserves multiline evidence and rejects unknown or ambiguous payloads',()
  assert.throws(()=>extractNeutralAuditTranscript({message:'unknown'}),/transcript_shape_unverified/)
  assert.throws(()=>extractNeutralAuditTranscript([source,source+' diferente']),/transcript_shape_unverified/)
 })
+test('accepts hour-only citation only for the matching speaker and literal text',()=>{
+ const messages=parseAuditMessages('[04/12/2026 19:36] Sistema: Ainda não resolveu\\n[04/12/2026 19:36] Karolyne Moreira: Vou verificar o problema.')
+ assert.equal(hasMessageEvidence(messages,{author:'Karolyne Moreira',time:'19:36',quote:'Vou verificar o problema.'}),true)
+ assert.equal(hasMessageEvidence(messages,{author:'Karolyne Moreira',time:'19:36',quote:'Ainda não resolveu'}),false)
+})
