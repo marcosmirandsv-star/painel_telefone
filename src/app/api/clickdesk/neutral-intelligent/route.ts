@@ -1,4 +1,5 @@
-import {ApiError,authorizeClickDeskSessionClient,handle,json} from '@/lib/chat-integration-server'
+import {createClient} from '@supabase/supabase-js'
+import {ApiError,authorizeClickDeskSessionClient,handle,json,bearer} from '@/lib/chat-integration-server'
 import {isChatProductionEnabled} from '@/lib/chat-production-gate'
 import {productionReadAdmin} from '@/lib/clickdesk-final-owner-server'
 import {extractTranscriptText} from '@/lib/clickdesk-qualitative'
@@ -56,8 +57,15 @@ export async function GET(request:Request){return handle(async()=>{
  const params=new URL(request.url).searchParams
  if(params.get('source_diagnostic')==='1'){
   if(process.env.VERCEL_ENV!=='preview'||params.size!==2||params.get('ticket_id')!=='1137819')throw new ApiError(404,'Diagnóstico indisponível.')
-  const access=await authorizeClickDeskSessionClient(request)
-  if(!access.isManagement)throw new ApiError(403,'Diagnóstico reservado à gestão.')
+  const url=process.env.NEXT_PUBLIC_SUPABASE_URL
+  const publicKey=process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
+  if(url!=='https://qmetbydkepfdgfqkdkai.supabase.co'||!publicKey)throw new ApiError(503,'Configuração pública do diagnóstico indisponível.')
+  const token=bearer(request,'session')
+  const client=createClient(url,publicKey,{auth:{persistSession:false,autoRefreshToken:false},global:{headers:{Authorization:'Bearer '+token}}})
+  const {data,error}=await client.auth.getUser(token)
+  if(error||!data.user)throw new ApiError(401,'Sessão inválida.')
+  const profile=await client.from('profiles').select('role').eq('id',data.user.id).maybeSingle()
+  if(profile.error||String(profile.data?.role).toLowerCase()!=='master')throw new ApiError(403,'Diagnóstico reservado ao Master.')
   const key=process.env.CLICKDESK_API_KEY?.trim(),account=process.env.CLICKDESK_ACCOUNT_ID?.trim()
   if(!key||!account)throw new ApiError(503,'ClickDesk indisponível.')
   const shape=(value:unknown,depth=0):unknown=>{
