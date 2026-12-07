@@ -1,7 +1,7 @@
 name: Neutral audit regression
 on:
   push:
-    branches: [fix/neutral-audit-source-integrity]
+    branches: [fix/neutral-audit-source-integrity, fix/neutral-audit-rich-text-equivalence]
 permissions:
   contents: read
 jobs:

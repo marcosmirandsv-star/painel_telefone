@@ -119,3 +119,39 @@ test('verified plain-text capture retains full visible conversation and original
  assert.ok(result.transcript.includes('Última resposta integral.'))
  assert.equal(buildVerifiedPlainAuditSource(payload,reference.replace('123','124'),'1').presentation,'structured')
 })
+
+
+test('Vanessa regression: Quill monospace span and encoded greater-than preserve visible content',()=>{
+ const messages=[fixture(1,'<p>O CEP seria esse <span class="ql-font-monospace">78455-000? </span></p>'),fixture(2,'<p>Acesse a nota &gt; retirar o cliente e inserir novamente.</p>'),fixture(3,'<p>Foi possível aprovar?</p>')]
+ const payload={id:1,messages}
+ const reference='[04/12/2026 17:58] Analista: O CEP seria esse 78455-000?\n[04/12/2026 17:58] Analista: Acesse a nota > retirar o cliente e inserir novamente.\n[04/12/2026 17:58] Analista: Foi possível aprovar?'
+ const result=buildVerifiedPlainAuditSource(payload,reference,'1')
+ assert.equal(result.referenceComparison.all_reference_messages_equivalent,true)
+ assert.equal(result.presentation,'verified_plain_text')
+ assert.equal(result.messages.length,3)
+ assert.equal(result.messages[1].text,'Acesse a nota > retirar o cliente e inserir novamente.')
+ assert.equal(result.messages[1].id,'2')
+ assert.equal(result.messages[1].author,'Analista')
+ assert.equal(result.messages[1].time,'04/12/2026 14:58:00')
+ for(const changed of [
+  reference.replace('78455','78456'),
+  reference.replace(' > ',' < '),
+  reference.replace('retirar o cliente e ',''),
+  reference.replace('Analista: Acesse','Sistema: Acesse'),
+  reference.replace('17:58] Analista: Acesse','17:59] Analista: Acesse'),
+  reference.replace('\n[04/12/2026 17:58] Analista: Foi possível aprovar?','')
+ ]){
+  assert.equal(compareAuditReference(payload,changed,'1').all_reference_messages_equivalent,false)
+ }
+})
+
+test('does not strip unknown spans, attributes or decode literal plain text and nested entities',()=>{
+ const verify=(body:string,plain:string)=>compareAuditReference({id:1,messages:[fixture(1,body)]},'[04/12/2026 17:58] Analista: '+plain,'1').all_reference_messages_equivalent
+ assert.equal(verify('<p><span class="unknown">Texto</span></p>','Texto'),false)
+ assert.equal(verify('<p><span class="ql-font-monospace" style="display:none">Texto</span></p>','Texto'),false)
+ assert.equal(verify('<p><span class="ql-font-monospace">Texto</p>','Texto'),false)
+ assert.equal(verify('literal &gt; texto','literal > texto'),false)
+ assert.equal(verify('<p>literal &amp;gt; texto</p>','literal > texto'),false)
+ assert.equal(verify('<p>literal &amp;gt; texto</p>','literal &gt; texto'),true)
+ assert.equal(verify('<p>A &amp; B&nbsp;&quot;C&quot;</p>','A & B "C"'),true)
+})
