@@ -65,3 +65,20 @@ export function readStructuredAuditMessages(payload:unknown,ticket:string):Struc
   return {id:String(m.id),author:m.author,authorType:m.author_type,visibility:m.visibility,createdAt:m.created_at,time:part('day')+'/'+part('month')+'/'+part('year')+' '+part('hour')+':'+part('minute')+':'+part('second'),text:m.body,attachmentCount:m.attachments.length}
  }).sort((a,b)=>Date.parse(a.createdAt)-Date.parse(b.createdAt))
 }
+
+export function reconcileStructuredAuditTranscript(payload:unknown,reference:unknown,ticket:string):string{
+ const messages=readStructuredAuditMessages(payload,ticket)
+ if(typeof reference!=='string'||parseAuditMessages(reference).length!==messages.length)throw Error('transcript_count_mismatch')
+ const mask=(text:string)=>text
+  .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi,'[email]')
+  .replace(/\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b/g,'[cpf]')
+  .replace(/\b\d{2}\.?\d{3}\.?\d{3}\/\d{4}-?\d{2}\b/g,'[cnpj]')
+  .replace(/\b(?:\+?55[ \t]*)?(?:\(?\d{2}\)?[ \t]*)?(?:9[ \t]*)?\d{4}[- \t]?\d{4}\b/g,'[telefone]')
+  .replace(/\b\d{8,}\b/g,'[identificador]')
+ const rendered=messages.map(m=>{
+  if(/[:\r\n]/.test(m.author)||m.author.length>160)throw Error('transcript_shape_unverified')
+  return '['+m.time+'] '+mask(m.author)+': '+mask(m.text)+'\n[Metadados: tipo='+mask(m.authorType.replace(/[\r\n]/g,' '))+'; visibilidade='+mask(m.visibility.replace(/[\r\n]/g,' '))+'; anexos='+m.attachmentCount+']'
+ }).join('\n')
+ if(parseAuditMessages(rendered).length!==messages.length)throw Error('transcript_shape_unverified')
+ return rendered
+}
