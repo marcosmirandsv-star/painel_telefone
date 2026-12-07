@@ -17,10 +17,11 @@ export function validateAudit(raw:unknown,transcript:string){
  if(typeof basis!=='string'||!Object.prototype.hasOwnProperty.call(expected,basis)||expected[basis]!==recommendation)throw Error('invalid_recommendation')
  if((classification.analyst_responsibility==='not_identified')===(basis==='human_contribution'))throw Error('invalid_responsibility')
  if(string(classification.decision_basis_reason).length<30)throw Error('incomplete_report')
+ const messages=parseAuditMessages(transcript)
  const evidence=entries(x.evidence).map(e=>({author:string(e.author,120),time:string(e.time,60),quote:string(e.quote,350),interpretation:string(e.interpretation,1200)}))
  if(!evidence.length||evidence.some(e=>{
   if(e.quote.length<8||!e.interpretation||!e.author||!e.time)return true
-  return !hasMessageEvidence(parseAuditMessages(transcript),e)
+  return !hasMessageEvidence(messages,e)
  }))throw Error('invalid_evidence')
  const required=['context','timeline_analysis','competencies','final_opinion','manager_reason'] as const
  if(required.some(k=>string(x[k]).length<30))throw Error('incomplete_report')
