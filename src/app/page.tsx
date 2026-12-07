@@ -382,6 +382,7 @@ export default function Home() {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState('')
+  const [diagnosticResult,setDiagnosticResult]=useState('')
 
   useEffect(() => {
     const recoveryFromHash = new URLSearchParams(window.location.hash.replace('#', ''))
@@ -1339,6 +1340,20 @@ export default function Home() {
           </button>
         </header>
 
+        {isManagementUser && typeof window !== 'undefined' && window.location.hostname.endsWith('-project-gestao.vercel.app') && window.location.hostname.startsWith('central-performance-') && (
+          <section className="mt-4">
+            <button type="button" className="secondary-button" onClick={async()=>{
+              try {
+                const {data}=await supabase.auth.getSession()
+                if(!data.session)throw new Error('Sessão indisponível. Entre novamente.')
+                const response=await fetch('/api/clickdesk/neutral-intelligent?source_diagnostic=1&ticket_id=1137819',{headers:{Authorization:'Bearer '+data.session.access_token},cache:'no-store'})
+                const result=await response.json()
+                setDiagnosticResult(JSON.stringify({status:response.status,result},null,2))
+              }catch{setDiagnosticResult('Não foi possível executar o diagnóstico.')}
+            }}>Diagnóstico temporário — ticket #1193671</button>
+            {diagnosticResult && <textarea readOnly rows={12} className="mt-2 w-full" value={diagnosticResult}/>}
+          </section>
+        )}
         {isManagementUser && (
           <section className="workspace-launcher mt-7">
             <div className="workspace-launcher-heading">
