@@ -38,10 +38,9 @@ async function latest(admin:ReturnType<typeof productionReadAdmin>,ticket:string
  return rows.data??[]
 }
 
-export async function GET(request:Request){return handle(async()=>{
- const params=new URL(request.url).searchParams
- if(params.get('source_diagnostic')==='1'){
-  if(process.env.VERCEL_ENV!=='preview'||params.size!==2||params.get('ticket_id')!=='1137819')throw new ApiError(404,'Diagnóstico indisponível.')
+// Temporary preview-only master authorization; remove before merging.
+async function authorizePreviewPilot(request:Request){
+ if(process.env.VERCEL_ENV!=='preview')throw new ApiError(404,'Diagnóstico indisponível.')
   const url=process.env.NEXT_PUBLIC_SUPABASE_URL
   const publicKey=process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
   if(url!=='https://qmetbydkepfdgfqkdkai.supabase.co'||!publicKey)throw new ApiError(503,'Configuração pública do diagnóstico indisponível.')
@@ -51,6 +50,14 @@ export async function GET(request:Request){return handle(async()=>{
   if(error||!data.user)throw new ApiError(401,'Sessão inválida.')
   const profile=await client.from('profiles').select('role').eq('id',data.user.id).maybeSingle()
   if(profile.error||String(profile.data?.role).toLowerCase()!=='master')throw new ApiError(403,'Diagnóstico reservado ao Master.')
+
+}
+
+export async function GET(request:Request){return handle(async()=>{
+ const params=new URL(request.url).searchParams
+ if(params.get('source_diagnostic')==='1'){
+  if(process.env.VERCEL_ENV!=='preview'||params.size!==2||params.get('ticket_id')!=='1137819')throw new ApiError(404,'Diagnóstico indisponível.')
+  await authorizePreviewPilot(request)
   const key=process.env.CLICKDESK_API_KEY?.trim(),account=process.env.CLICKDESK_ACCOUNT_ID?.trim()
   if(!key||!account)throw new ApiError(503,'ClickDesk indisponível.')
   // Read-only pilot: exercise the same reconciliation used in the audit,
@@ -106,6 +113,36 @@ export async function POST(request:Request){return handle(async()=>{
  const input=await request.json().catch(()=>null)
  if(!input||typeof input!=='object'||Array.isArray(input))throw new ApiError(400,'Solicitação inválida.')
  const {ticket_id,source_hash,reprocess}=input as Record<string,unknown>
+ if((input as Record<string,unknown>).mode==='preview_v4_pilot'){
+  if(ticket_id!=='1137819'||Object.keys(input).length!==2)throw new ApiError(404,'Piloto indisponível.')
+  await authorizePreviewPilot(request)
+  // Fixed ticket and official evaluation snapshot confirmed by read-only SQL.
+  // No claim/finish RPC, no report persistence, no management decision.
+  const {transcript,messages}=await loadNeutralAuditSource('1137819')
+  if(messages.length!==84)throw new ApiError(409,'A conversa mudou desde a validação. Piloto não executado.')
+  const transcriptHash=hashTranscript(transcript)
+  const key=process.env.GOOGLE_API_KEY??process.env.GEMINI_API_KEY
+  if(!key)throw new ApiError(503,'Provedor indisponível no preview.')
+  const model=process.env.GEMINI_MODEL??'gemini-3.5-flash-lite'
+  try{
+   // Exactly one provider request per invocation; no automatic retries.
+   const response=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(model)+':generateContent',{
+    method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key},signal:AbortSignal.timeout(90000),
+    body:JSON.stringify({contents:[{role:'user',parts:[{text:auditPrompt({transcript,analyst:'João Pedro Santana',ratedAt:'2026-12-04T19:58:00Z'})}]}],generationConfig:{responseMimeType:'application/json',maxOutputTokens:7000}})
+   })
+   if(!response.ok)throw Error('provider_http_'+response.status)
+   const payload=await response.json()
+   const candidate=payload?.candidates?.[0]
+   if(candidate?.finishReason!=='STOP')throw Error('provider_incomplete')
+   const content=(candidate?.content?.parts??[]).filter((part:{thought?:boolean})=>!part.thought).map((part:{text?:string})=>part.text??'').join('')
+   const report=validateAudit(JSON.parse(content),transcript,messages)
+   if(hashTranscript(await source('1137819'))!==transcriptHash)throw Error('source_changed')
+   return json({ticket_id:'1137819',status:'validated',prompt_version:NEUTRAL_AUDIT_PROMPT_VERSION,model,transcript_hash:transcriptHash,message_count:messages.length,writes:0,model_calls:1,report})
+  }catch(e){
+   const code=e instanceof Error&&/^(provider_http_\d+|provider_incomplete|invalid_recommendation|invalid_responsibility|invalid_evidence|incomplete_report|source_changed)$/.test(e.message)?e.message:'audit_failed'
+   return json({ticket_id:'1137819',status:'failed',prompt_version:NEUTRAL_AUDIT_PROMPT_VERSION,error:code,writes:0,model_calls:1})
+  }
+ }
  if((input as Record<string,unknown>).mode==='manual_note'){
   const note=(input as Record<string,unknown>).observation,evidence=(input as Record<string,unknown>).evidence
   const c=await context(request,ticket_id,source_hash)
