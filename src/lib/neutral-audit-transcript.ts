@@ -2,7 +2,7 @@
 export type AuditMessage = { id: string; time: string; author: string; text: string }
 
 export function parseAuditMessages(text: string): AuditMessage[] {
-  const marker = /\[(\d{2}\/\d{2}\/\d{4} \d{2}:\d{2}(?::\d{2})?)\]\s+([^\r\n:]{1,160}):\s*/g
+  const marker = /^\[(\d{2}\/\d{2}\/\d{4} \d{2}:\d{2}(?::\d{2})?)\][ \t]+([^\r\n:]{1,160}):[ \t]*/gm
   const matches = Array.from(text.matchAll(marker))
   return matches.map((m, i) => ({
     id: 'm' + (i + 1),
