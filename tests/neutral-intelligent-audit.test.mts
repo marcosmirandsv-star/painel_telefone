@@ -80,3 +80,38 @@ test('structured validation never silently truncates evidence to make it valid',
  const quote='a'.repeat(351),messages=[{id:'1',author:'Analista',time:'04/12/2026 14:58:00',text:quote}]
  assert.throws(()=>validateNeutralEvidence([{message_id:'1',quote,interpretation:'Trecho longo.'}],messages,true),/invalid_evidence/)
 })
+
+import {reviewPlan,validateInventory,validateSynthesis,moneyCents,ReviewPilotError} from '../src/lib/neutral-audit-review-pilot.ts'
+import type {StructuredAuditMessage} from '../src/lib/neutral-audit-transcript.ts'
+const sm=(id:string,time:string,author:string,authorType:string,text:string):StructuredAuditMessage=>({id,time,author,authorType,text,visibility:'public',createdAt:'2026-12-04T18:00:00Z',attachmentCount:0})
+const pilotMessages=[
+ sm('1','03/12/2026 12:00:00','Sistema','system','A orientação anterior foi realizar a configuração do estoque pelo cadastro.'),
+ sm('2','04/12/2026 12:00:00','Cliente','customer','Relatório por produto: R$ 12.500,00. A orientação anterior não funcionou.'),
+ sm('3','04/12/2026 12:01:00','Analista','agent','O relatório gerencial de 10.000,00 é maior que o relatório por produto.')
+]
+const pilotEvidence=pilotMessages.map(m=>({message_id:m.id,quote:m.text,interpretation:'Registro literal que precisa ser examinado em seu contexto.'}))
+const pilotComparison={claim_message_id:'3',claim_quote:pilotMessages[2].text,status:'comparable',left:{message_id:'3',quote:pilotMessages[2].text,amount:'10.000,00'},right:{message_id:'2',quote:'Relatório por produto: R$ 12.500,00.',amount:'R$ 12.500,00'},explanation:'Compara os dois relatórios indicados no diálogo.'}
+test('pilot detects a missing earlier day, actor group or comparison',()=>{
+ const plan=reviewPlan(pilotMessages,'Analista')
+ assert.deepEqual(plan.comparative,['3'])
+ assert.throws(()=>validateInventory({items:pilotEvidence.slice(1),comparisons:[pilotComparison]},pilotMessages,plan),e=>e instanceof ReviewPilotError&&e.details.some(d=>d.startsWith('grupo_sem_evidencia')))
+ assert.throws(()=>validateInventory({items:pilotEvidence,comparisons:[]},pilotMessages,plan),e=>e instanceof ReviewPilotError&&e.details.includes('comparacao_nao_examinada:3'))
+})
+test('pilot calculates signed cents from literal monetary evidence and rejects fabricated amount',()=>{
+ const plan=reviewPlan(pilotMessages,'Analista')
+ const v=validateInventory({items:pilotEvidence,comparisons:[pilotComparison]},pilotMessages,plan)
+ assert.equal(v.comparisons[0].difference_cents,-250000)
+ assert.equal(v.comparisons[0].mathematically_consistent,false)
+ assert.equal(moneyCents('R$ 124.312,52'),12431252)
+ assert.equal(moneyCents('12,5'),null)
+ assert.throws(()=>validateInventory({items:pilotEvidence,comparisons:[{...pilotComparison,right:{...pilotComparison.right,amount:'R$ 13.000,00'}}]},pilotMessages,plan),/invalid_comparison/)
+})
+test('pilot rejects a synthesis that drops inventory facts or comparison review',()=>{
+ const inventory=validateInventory({items:pilotEvidence,comparisons:[pilotComparison]},pilotMessages,reviewPlan(pilotMessages,'Analista'))
+ const reviewed_items=pilotEvidence.map((_,i)=>({index:i+1,assessment:'Revisão contextualizada com limites e impacto.'}))
+ const reviewed_comparisons=[{claim_message_id:'3',assessment:'A comparação está invertida pelos valores citados.'}]
+ const raw={...valid,evidence:pilotEvidence,reviewed_items,reviewed_comparisons}
+ assert.equal(validateSynthesis(raw,transcript,pilotMessages,inventory).reviewed_items.length,3)
+ assert.throws(()=>validateSynthesis({...raw,evidence:pilotEvidence.slice(1)},transcript,pilotMessages,inventory),/incomplete_synthesis/)
+ assert.throws(()=>validateSynthesis({...raw,reviewed_comparisons:[]},transcript,pilotMessages,inventory),/incomplete_synthesis/)
+})
