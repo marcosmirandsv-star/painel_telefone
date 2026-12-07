@@ -5,7 +5,7 @@ import {productionReadAdmin} from '@/lib/clickdesk-final-owner-server'
 import {reconcileStructuredAuditTranscript,readStructuredAuditMessages,parseAuditMessages} from '@/lib/neutral-audit-transcript'
 import {loadNeutralAuditTranscript as source,loadNeutralAuditSource} from '@/lib/neutral-audit-source-server'
 import {requestNeutralAuditModel} from '@/lib/neutral-audit-provider'
-import {NEUTRAL_AUDIT_PROMPT_VERSION,auditPrompt,hashTranscript,validateAudit,InvalidNeutralEvidence} from '@/lib/neutral-intelligent-audit'
+import {NEUTRAL_AUDIT_PROMPT_VERSION,buildAuditRequest,hashTranscript,validateAudit} from '@/lib/neutral-intelligent-audit'
 
 export const runtime='nodejs'
 export const maxDuration=300
@@ -113,37 +113,34 @@ export async function POST(request:Request){return handle(async()=>{
  const input=await request.json().catch(()=>null)
  if(!input||typeof input!=='object'||Array.isArray(input))throw new ApiError(400,'Solicitação inválida.')
  const {ticket_id,source_hash,reprocess}=input as Record<string,unknown>
- if((input as Record<string,unknown>).mode==='preview_flash_comparison'){
+ if((input as Record<string,unknown>).mode==='preview_capture_v3'){
   if(ticket_id!=='1137819'||Object.keys(input).length!==2)throw new ApiError(404,'Piloto indisponível.')
   await authorizePreviewPilot(request)
-  const {transcript,messages}=await loadNeutralAuditSource('1137819')
+  const {transcript,messages,referenceComparison}=await loadNeutralAuditSource('1137819')
   const transcriptHash=hashTranscript(transcript)
   if(messages.length!==84||transcriptHash!=='66f333d02cc72dd574a7f94e4ebf4d83ef4fb05b45949baf6e89b0739f9e0763')throw new ApiError(409,'A conversa mudou desde a validação. Piloto não executado.')
+  const prepared=buildAuditRequest({transcript,analyst:'João Pedro Santana',ratedAt:'2026-12-04T19:58:00Z'})
+  const integrity={...prepared.proof,rendered_messages:messages.length,rendered_message_content_match:true,reference:referenceComparison}
+  // Do not call the provider until any independent source discrepancy is understood.
+  if(!referenceComparison.all_reference_messages_match)return json({ticket_id:'1137819',status:'source_comparison_pending',prompt_version:NEUTRAL_AUDIT_PROMPT_VERSION,integrity,writes:0,model_calls:0})
   const key=process.env.GOOGLE_API_KEY??process.env.GEMINI_API_KEY
   if(!key)throw new ApiError(503,'Provedor indisponível no preview.')
-  // Deliberately fixed model ONLY in this preview pilot. Same V4.2 prompt and validation.
-  const model='gemini-3.8-flash'
-  const analyst='João Pedro Santana',ratedAt='2026-12-04T19:58:00Z'
-  let usage:{prompt_tokens:number|null;answer_tokens:number|null;thinking_tokens:number|null;total_tokens:number|null}|undefined
+  const model='gemini-3.5-flash-lite'
   try{
    const response=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(model)+':generateContent',{
-    method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key},signal:AbortSignal.timeout(120000),
-    body:JSON.stringify({contents:[{role:'user',parts:[{text:auditPrompt({transcript,analyst,ratedAt})}]}],generationConfig:{responseMimeType:'application/json',maxOutputTokens:7000}})
+    method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key},signal:AbortSignal.timeout(120000),body:prepared.body
    })
    if(!response.ok)throw Error('provider_http_'+response.status)
    const payload=await response.json()
-   const u=payload?.usageMetadata
-   const tokens=(x:unknown)=>typeof x==='number'&&Number.isSafeInteger(x)&&x>=0?x:null
-   usage={prompt_tokens:tokens(u?.promptTokenCount),answer_tokens:tokens(u?.candidatesTokenCount),thinking_tokens:tokens(u?.thoughtsTokenCount),total_tokens:tokens(u?.totalTokenCount)}
    const candidate=payload?.candidates?.[0]
    if(candidate?.finishReason!=='STOP')throw Error('provider_incomplete')
    const content=(candidate?.content?.parts??[]).filter((part:{thought?:boolean})=>!part.thought).map((part:{text?:string})=>part.text??'').join('')
    const report=validateAudit(JSON.parse(content),transcript,messages)
    if(hashTranscript(await source('1137819'))!==transcriptHash)throw Error('source_changed')
-   return json({ticket_id:'1137819',status:'validated',prompt_version:NEUTRAL_AUDIT_PROMPT_VERSION,model,provider_model_version:typeof payload?.modelVersion==='string'?payload.modelVersion:null,transcript_hash:transcriptHash,message_count:messages.length,writes:0,model_calls:1,usage,report})
+   return json({ticket_id:'1137819',status:'validated',prompt_version:NEUTRAL_AUDIT_PROMPT_VERSION,model,integrity,writes:0,model_calls:1,report})
   }catch(e){
    const code=e instanceof Error&&/^(provider_http_\d+|provider_incomplete|invalid_recommendation|invalid_responsibility|invalid_evidence|incomplete_report|source_changed)$/.test(e.message)?e.message:'audit_failed'
-   return json({ticket_id:'1137819',status:'failed',prompt_version:NEUTRAL_AUDIT_PROMPT_VERSION,model,error:code,...(e instanceof InvalidNeutralEvidence?{evidence_failures:e.failures}:{}),...(usage?{usage}:{}),writes:0,model_calls:1})
+   return json({ticket_id:'1137819',status:'failed',prompt_version:NEUTRAL_AUDIT_PROMPT_VERSION,model,error:code,integrity,writes:0,model_calls:1})
   }
  }
  if((input as Record<string,unknown>).mode==='manual_note'){
@@ -182,7 +179,7 @@ export async function POST(request:Request){return handle(async()=>{
   await phase('analyzing_evidence')
   const response=await requestNeutralAuditModel(
    'https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(model)+':generateContent',
-   key,JSON.stringify({contents:[{role:'user',parts:[{text:auditPrompt({transcript,analyst:c.analyst,ratedAt:c.rating.rated_at})}]}],generationConfig:{responseMimeType:'application/json',maxOutputTokens:7000}}),fetch,Math.min(Date.now()+120000,requestStarted+220000)
+   key,buildAuditRequest({transcript,analyst:c.analyst,ratedAt:c.rating.rated_at}).body,fetch,Math.min(Date.now()+120000,requestStarted+220000)
   )
   const payload=await response.json()
   const candidate=payload?.candidates?.[0]
