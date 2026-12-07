@@ -1,3 +1,4 @@
+import {REVIEW_PILOT_VERSION,ReviewPilotError,reviewPlan,inventoryPrompt,validateInventory,synthesisPrompt,validateSynthesis} from '@/lib/neutral-audit-review-pilot'
 import {createClient} from '@supabase/supabase-js'
 import {ApiError,authorizeClickDeskSessionClient,handle,json,bearer} from '@/lib/chat-integration-server'
 import {isChatProductionEnabled} from '@/lib/chat-production-gate'
@@ -113,34 +114,40 @@ export async function POST(request:Request){return handle(async()=>{
  const input=await request.json().catch(()=>null)
  if(!input||typeof input!=='object'||Array.isArray(input))throw new ApiError(400,'Solicitação inválida.')
  const {ticket_id,source_hash,reprocess}=input as Record<string,unknown>
- if((input as Record<string,unknown>).mode==='preview_v4_pilot'){
+ if((input as Record<string,unknown>).mode==='preview_v5_review_pilot'){
   if(ticket_id!=='1137819'||Object.keys(input).length!==2)throw new ApiError(404,'Piloto indisponível.')
   await authorizePreviewPilot(request)
-  // Fixed ticket and official evaluation snapshot confirmed by read-only SQL.
-  // No claim/finish RPC, no report persistence, no management decision.
   const {transcript,messages}=await loadNeutralAuditSource('1137819')
-  if(messages.length!==84)throw new ApiError(409,'A conversa mudou desde a validação. Piloto não executado.')
   const transcriptHash=hashTranscript(transcript)
+  if(messages.length!==84||transcriptHash!=='66f333d02cc72dd574a7f94e4ebf4d83ef4fb05b45949baf6e89b0739f9e0763')throw new ApiError(409,'A conversa mudou desde a validação. Piloto não executado.')
   const key=process.env.GOOGLE_API_KEY??process.env.GEMINI_API_KEY
   if(!key)throw new ApiError(503,'Provedor indisponível no preview.')
   const model=process.env.GEMINI_MODEL??'gemini-3.5-flash-lite'
-  try{
-   // Exactly one provider request per invocation; no automatic retries.
+  const analyst='João Pedro Santana',ratedAt='2026-12-04T19:58:00Z'
+  let modelCalls=0,stage='inventory',inventory:ReturnType<typeof validateInventory>|undefined
+  const generate=async(prompt:string,maxOutputTokens:number)=>{
+   modelCalls++
    const response=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(model)+':generateContent',{
     method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key},signal:AbortSignal.timeout(90000),
-    body:JSON.stringify({contents:[{role:'user',parts:[{text:auditPrompt({transcript,analyst:'João Pedro Santana',ratedAt:'2026-12-04T19:58:00Z'})}]}],generationConfig:{responseMimeType:'application/json',maxOutputTokens:7000}})
+    body:JSON.stringify({contents:[{role:'user',parts:[{text:prompt}]}],generationConfig:{responseMimeType:'application/json',maxOutputTokens}})
    })
    if(!response.ok)throw Error('provider_http_'+response.status)
    const payload=await response.json()
    const candidate=payload?.candidates?.[0]
    if(candidate?.finishReason!=='STOP')throw Error('provider_incomplete')
    const content=(candidate?.content?.parts??[]).filter((part:{thought?:boolean})=>!part.thought).map((part:{text?:string})=>part.text??'').join('')
-   const report=validateAudit(JSON.parse(content),transcript,messages)
+   return JSON.parse(content)
+  }
+  try{
+   const plan=reviewPlan(messages,analyst)
+   inventory=validateInventory(await generate(inventoryPrompt(transcript,analyst,plan),7000),messages,plan)
+   stage='synthesis'
+   const report=validateSynthesis(await generate(synthesisPrompt({transcript,analyst,ratedAt},inventory),10000),transcript,messages,inventory)
    if(hashTranscript(await source('1137819'))!==transcriptHash)throw Error('source_changed')
-   return json({ticket_id:'1137819',status:'validated',prompt_version:NEUTRAL_AUDIT_PROMPT_VERSION,model,transcript_hash:transcriptHash,message_count:messages.length,writes:0,model_calls:1,report})
+   return json({ticket_id:'1137819',status:'validated',prompt_version:REVIEW_PILOT_VERSION,model,transcript_hash:transcriptHash,message_count:messages.length,writes:0,model_calls:modelCalls,inventory,report})
   }catch(e){
-   const code=e instanceof Error&&/^(provider_http_\d+|provider_incomplete|invalid_recommendation|invalid_responsibility|invalid_evidence|incomplete_report|source_changed)$/.test(e.message)?e.message:'audit_failed'
-   return json({ticket_id:'1137819',status:'failed',prompt_version:NEUTRAL_AUDIT_PROMPT_VERSION,error:code,...(e instanceof InvalidNeutralEvidence?{evidence_failures:e.failures}:{}),writes:0,model_calls:1})
+   const code=e instanceof ReviewPilotError?e.code:e instanceof Error&&/^(provider_http_\d+|provider_incomplete|invalid_recommendation|invalid_responsibility|invalid_evidence|incomplete_report|source_changed)$/.test(e.message)?e.message:'audit_failed'
+   return json({ticket_id:'1137819',status:'failed',prompt_version:REVIEW_PILOT_VERSION,stage,error:code,...(e instanceof ReviewPilotError?{review_failures:e.details}:{}),...(e instanceof InvalidNeutralEvidence?{evidence_failures:e.failures}:{}),...(inventory?{inventory}:{}),writes:0,model_calls:modelCalls})
   }
  }
  if((input as Record<string,unknown>).mode==='manual_note'){
