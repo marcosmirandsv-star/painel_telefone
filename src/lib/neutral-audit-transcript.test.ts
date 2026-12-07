@@ -85,3 +85,20 @@ test('literal evidence accepts unique full date with minute precision against ex
  assert.equal(hasMessageEvidence(messages,{time:'04/12/2026 14:58',author:'Analista',quote:'Resposta integral.'}),true)
  assert.equal(hasMessageEvidence([...messages,{...messages[0],id:'2'}],{time:'04/12/2026 14:58',author:'Analista',quote:'Resposta integral.'}),false)
 })
+
+test('reference comparison accepts only verified paragraph and whitespace presentation differences',()=>{
+ const messages=[fixture(1,'<p>Primeira resposta.</p><p>Segunda resposta.<br>Valor 123.</p>'),fixture(2,'<p>Resposta final.</p>')]
+ const payload={id:1,messages}
+ const reference='[04/12/2026 17:58] Analista: Primeira resposta.\nSegunda resposta.\nValor 123.\n[04/12/2026 17:58] Analista: Resposta final.'
+ const result=compareAuditReference(payload,reference,'1')
+ assert.equal(result.all_reference_messages_match,false)
+ assert.equal(result.all_reference_messages_equivalent,true)
+ assert.equal(result.body_matches_after_presentation,2)
+ assert.equal(compareAuditReference(payload,reference.replace('123','124'),'1').all_reference_messages_equivalent,false)
+ assert.equal(compareAuditReference(payload,reference.replace('Segunda resposta.',''),'1').all_reference_messages_equivalent,false)
+ assert.equal(compareAuditReference(payload,reference.replace('Analista: Primeira','Sistema: Primeira'),'1').all_reference_messages_equivalent,false)
+ assert.equal(compareAuditReference({id:1,messages:[fixture(1,'<p class="unknown">Primeira resposta.</p>')]},'[04/12/2026 17:58] Analista: Primeira resposta.','1').all_reference_messages_equivalent,false)
+ const source=buildStructuredAuditSource(payload,reference,'1')
+ assert.equal(source.messages[0].text,messages[0].body)
+ assert.ok(source.transcript.includes(messages[0].body))
+})
