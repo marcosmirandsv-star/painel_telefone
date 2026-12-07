@@ -71,3 +71,18 @@ Analista avaliado: ${input.analyst}. Avaliação registrada em: ${input.ratedAt}
 <transcricao_nao_confiavel>\n${input.transcript}\n</transcricao_nao_confiavel>`
 }
 
+
+
+// Verify the actual serialized request body, not a separate reconstruction.
+export function buildAuditRequest(input:{transcript:string;analyst:string;ratedAt:string}){
+ const body=JSON.stringify({contents:[{role:'user',parts:[{text:auditPrompt(input)}]}],generationConfig:{responseMimeType:'application/json',maxOutputTokens:7000}})
+ const text=JSON.parse(body).contents[0].parts[0].text as string
+ const empty=auditPrompt({...input,transcript:''})
+ const delimiter='<transcricao_nao_confiavel>\n'
+ const boundary=empty.indexOf(delimiter)+delimiter.length
+ if(boundary<delimiter.length)throw Error('request_transcript_mismatch')
+ const prefix=empty.slice(0,boundary),suffix=empty.slice(boundary)
+ const transmitted=text.slice(prefix.length,text.length-suffix.length)
+ if(!text.startsWith(prefix)||!text.endsWith(suffix)||transmitted!==input.transcript)throw Error('request_transcript_mismatch')
+ return {body,proof:{transcript_hash:hashTranscript(input.transcript),outbound_transcript_hash:hashTranscript(transmitted),transcript_characters:transmitted.length,transcript_bytes:Buffer.byteLength(transmitted,'utf8'),request_bytes:Buffer.byteLength(body,'utf8'),exact_match:true}}
+}
