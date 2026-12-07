@@ -18,6 +18,7 @@ jobs:
       - name: Install locked dependencies
         run: npm ci --ignore-scripts
       - name: Compile isolated tests
-        run: npx --no-install tsc --target ES2022 --module commonjs --moduleResolution node --esModuleInterop --skipLibCheck --outDir /tmp/neutral-audit-tests src/lib/neutral-audit-transcript.test.ts src/lib/neutral-audit-provider.test.ts
+        run: |
+          npx --no-install tsc --target ES2022 --module node16 --moduleResolution node16 --rewriteRelativeImportExtensions --esModuleInterop --skipLibCheck --rootDir . --outDir /tmp/neutral-audit-tests src/lib/neutral-audit-transcript.test.ts src/lib/neutral-audit-provider.test.ts tests/neutral-intelligent-audit.test.mts
       - name: Run regression tests
-        run: node --test /tmp/neutral-audit-tests/neutral-audit-transcript.test.js /tmp/neutral-audit-tests/neutral-audit-provider.test.js
+        run: node --test /tmp/neutral-audit-tests/src/lib/neutral-audit-transcript.test.js /tmp/neutral-audit-tests/src/lib/neutral-audit-provider.test.js /tmp/neutral-audit-tests/tests/neutral-intelligent-audit.test.mjs
