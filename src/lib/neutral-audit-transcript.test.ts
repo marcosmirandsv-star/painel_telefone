@@ -24,7 +24,14 @@ test('preserves multiline evidence and rejects unknown or ambiguous payloads',()
  assert.throws(()=>extractNeutralAuditTranscript([source,source+' diferente']),/transcript_shape_unverified/)
 })
 test('accepts hour-only citation only for the matching speaker and literal text',()=>{
- const messages=parseAuditMessages('[04/12/2026 19:36] Sistema: Ainda não resolveu\\n[04/12/2026 19:36] Karolyne Moreira: Vou verificar o problema.')
+ const messages=parseAuditMessages('[04/12/2026 19:36] Sistema: Ainda não resolveu\n[04/12/2026 19:36] Karolyne Moreira: Vou verificar o problema.')
  assert.equal(hasMessageEvidence(messages,{author:'Karolyne Moreira',time:'19:36',quote:'Vou verificar o problema.'}),true)
  assert.equal(hasMessageEvidence(messages,{author:'Karolyne Moreira',time:'19:36',quote:'Ainda não resolveu'}),false)
+})
+
+test('rejects ambiguous repeated evidence across dates and empty quotes',()=>{
+ const messages=parseAuditMessages('[03/12/2026 19:36] Analista: Vou verificar.\n[04/12/2026 19:36] Analista: Vou verificar.')
+ assert.equal(hasMessageEvidence(messages,{author:'Analista',time:'19:36',quote:'Vou verificar.'}),false)
+ assert.equal(hasMessageEvidence(messages,{author:'Analista',time:'04/12/2026 19:36',quote:'Vou verificar.'}),true)
+ assert.equal(hasMessageEvidence(messages,{author:'Analista',time:'04/12/2026 19:36',quote:''}),false)
 })
