@@ -1,7 +1,7 @@
 import {ApiError} from '@/lib/chat-integration-server'
-import {reconcileStructuredAuditTranscript} from './neutral-audit-transcript'
+import {buildStructuredAuditSource} from './neutral-audit-transcript'
 
-export async function loadNeutralAuditTranscript(ticket:string){
+export async function loadNeutralAuditSource(ticket:string){
  const key=process.env.CLICKDESK_API_KEY?.trim(),account=process.env.CLICKDESK_ACCOUNT_ID?.trim()
  if(!key||!account)throw new ApiError(503,'ClickDesk indisponível para auditoria.')
  const load=async(suffix:string)=>{
@@ -14,8 +14,12 @@ export async function loadNeutralAuditTranscript(ticket:string){
  }
  try{
   const [payload,reference]=await Promise.all([load(''),load('/transcript')])
-  return reconcileStructuredAuditTranscript(payload,reference,ticket)
+  return buildStructuredAuditSource(payload,reference,ticket)
  }catch{
   throw new ApiError(503,'Não foi possível comprovar a integridade da conversa do ClickDesk. Auditoria não executada.')
  }
+}
+
+export async function loadNeutralAuditTranscript(ticket:string){
+ return (await loadNeutralAuditSource(ticket)).transcript
 }
