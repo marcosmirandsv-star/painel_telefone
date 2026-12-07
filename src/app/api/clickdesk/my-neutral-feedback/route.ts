@@ -26,7 +26,7 @@ export async function GET(request:Request){return handle(async()=>{
   .eq('ticket_id',ticket).eq('analyst_id',access.chatAnalystId).eq('source_hash',hash).eq('original_label','Neutro').maybeSingle()
  if(current.error)throw new ApiError(503,'Avaliação indisponível.')
  if(!current.data||current.data.ticket_id!==ticket||current.data.analyst_id!==access.chatAnalystId||current.data.source_hash!==hash||current.data.original_label!=='Neutro')return json({available:false})
- const decision=await admin.from('clickdesk_neutral_management_decisions').select('created_at')
+ const decision=await admin.from('clickdesk_neutral_management_decisions').select('decision,reason,created_at')
   .eq('ticket_id',ticket).eq('source_hash',hash).order('id',{ascending:false}).limit(1).maybeSingle()
  if(decision.error)throw new ApiError(503,'Orientação indisponível.')
  if(!decision.data?.created_at)return json({available:false})
@@ -35,12 +35,18 @@ export async function GET(request:Request){return handle(async()=>{
   admin.from('clickdesk_neutral_reviews').select('status,exclusion_eligible,analyst_id,source_hash').eq('ticket_id',ticket).eq('analyst_id',access.chatAnalystId).eq('source_hash',hash).maybeSingle(),
  ])
  if(saved.error||review.error)throw new ApiError(503,'Orientação indisponível.')
- if(!saved.data?.report||review.data?.status!=='verified'||review.data.analyst_id!==access.chatAnalystId||review.data.source_hash!==hash)return json({available:false})
- // Explicit allowlist: never expose raw report, management notes, identities,
- // other participants' action items, internal recommendations or history.
- const report=record(saved.data.report)
- const actions=Array.isArray(report.actions)?report.actions.map(record).filter(row=>safeText(row.owner).trim().toLowerCase()==='analista').map(row=>safeText(row.action)).filter(Boolean):[]
- const competencies=safeText(report.competencies)
- if(!competencies&&!actions.length)return json({available:false})
- return json({available:true,competencies,actions,excluded:review.data.exclusion_eligible===true})
+ const decisionKind=decision.data.decision
+ const excluded=decisionKind==='exclude_system'||decisionKind==='exclude_external'||decisionKind==='exclude_mixed'
+ if((!excluded&&decisionKind!=='retain')||review.data?.status!=='verified'||review.data.analyst_id!==access.chatAnalystId||review.data.source_hash!==hash||review.data.exclusion_eligible!==excluded)return json({available:false})
+ // The actual registered justification is shared with this ticket's owner, not
+ // the AI's suggested justification, reviewer identity, private notes or history.
+ const management={decision:decisionKind,reason:safeText(decision.data.reason),decided_at:decision.data.created_at}
+ let analysis=null
+ if(saved.data?.report){
+  const report=record(saved.data.report),classification=record(report.classification),responsibilities=record(report.responsibilities)
+  const actions=Array.isArray(report.actions)?report.actions.map(record).filter(row=>safeText(row.owner).trim().toLowerCase()==='analista').map(row=>safeText(row.action)).filter(Boolean):[]
+  const evidence=Array.isArray(report.evidence)?report.evidence.map(record).map(row=>({quote:safeText(row.quote),interpretation:safeText(row.interpretation)})).filter(row=>row.quote):[]
+  analysis={context:safeText(report.context),primary_cause:safeText(classification.primary_cause),analyst_responsibility:safeText(responsibilities.analyst),competencies:safeText(report.competencies),actions,evidence,final_opinion:safeText(report.final_opinion)}
+ }
+ return json({available:true,analysis,management,excluded})
 })}
