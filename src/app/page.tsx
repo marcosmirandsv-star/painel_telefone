@@ -1357,15 +1357,15 @@ export default function Home() {
             <button type="button" className="secondary-button mt-3" disabled={pilotStarted} onClick={async()=>{
               if(pilotStarted)return
               setPilotStarted(true)
-              setPilotResult('Executando parecer V4 de validação. Nenhuma decisão será registrada.')
+              setPilotResult('Executando piloto V5 em duas etapas (até duas chamadas à IA). Nenhuma decisão será registrada.')
               try{
                 const {data}=await supabase.auth.getSession()
                 if(!data.session)throw new Error('Sessão indisponível.')
-                const response=await fetch('/api/clickdesk/neutral-intelligent',{method:'POST',headers:{Authorization:'Bearer '+data.session.access_token,'Content-Type':'application/json'},cache:'no-store',body:JSON.stringify({mode:'preview_v4_pilot',ticket_id:'1137819'})})
+                const response=await fetch('/api/clickdesk/neutral-intelligent',{method:'POST',headers:{Authorization:'Bearer '+data.session.access_token,'Content-Type':'application/json'},cache:'no-store',body:JSON.stringify({mode:'preview_v5_review_pilot',ticket_id:'1137819'})})
                 const result=await response.json()
                 setPilotResult(JSON.stringify({status:response.status,result},null,2))
               }catch{setPilotResult('Não foi possível concluir o piloto. Informe a gestão técnica; não repita automaticamente.')}
-            }}>Gerar parecer V4 de teste — #1193671</button>
+            }}>Gerar parecer V5 em duas etapas — #1193671</button>
             {pilotResult && <textarea readOnly rows={24} className="mt-2 w-full" value={pilotResult}/>}
 
           </section>
