@@ -66,24 +66,58 @@ export function readStructuredAuditMessages(payload:unknown,ticket:string):Struc
  }).sort((a,b)=>Date.parse(a.createdAt)-Date.parse(b.createdAt))
 }
 
-export function buildStructuredAuditSource(payload:unknown,reference:unknown,ticket:string){
- const messages=readStructuredAuditMessages(payload,ticket)
- if(typeof reference!=='string'||parseAuditMessages(reference).length!==messages.length)throw Error('transcript_count_mismatch')
- const mask=(text:string)=>text
+export const maskAuditText=(text:string)=>text
   .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi,'[email]')
   .replace(/\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b/g,'[cpf]')
   .replace(/\b\d{2}\.?\d{3}\.?\d{3}\/\d{4}-?\d{2}\b/g,'[cnpj]')
   .replace(/\b(?:\+?55[ \t]*)?(?:\(?\d{2}\)?[ \t]*)?(?:9[ \t]*)?\d{4}[- \t]?\d{4}\b/g,'[telefone]')
   .replace(/\b\d{8,}\b/g,'[identificador]')
- const evidenceMessages=messages.map(m=>({...m,author:mask(m.author),text:mask(m.text)}))
+
+export function buildStructuredAuditSource(payload:unknown,reference:unknown,ticket:string){
+ const messages=readStructuredAuditMessages(payload,ticket)
+ if(typeof reference!=='string'||parseAuditMessages(reference).length!==messages.length)throw Error('transcript_count_mismatch')
+ const evidenceMessages=messages.map(m=>({...m,author:maskAuditText(m.author),text:maskAuditText(m.text)}))
  const rendered=evidenceMessages.map(m=>{
   if(/[:\r\n]/.test(m.author)||m.author.length>160)throw Error('transcript_shape_unverified')
-  return '['+m.time+'] '+m.author+': '+m.text+'\n[Metadados: id='+m.id+'; tipo='+mask(m.authorType.replace(/[\r\n]/g,' '))+'; visibilidade='+mask(m.visibility.replace(/[\r\n]/g,' '))+'; anexos='+m.attachmentCount+']'
+  return '['+m.time+'] '+m.author+': '+m.text+'\n[Metadados: id='+m.id+'; tipo='+maskAuditText(m.authorType.replace(/[\r\n]/g,' '))+'; visibilidade='+maskAuditText(m.visibility.replace(/[\r\n]/g,' '))+'; anexos='+m.attachmentCount+']'
  }).join('\n')
- if(parseAuditMessages(rendered).length!==messages.length)throw Error('transcript_shape_unverified')
+ const parsed=parseAuditMessages(rendered)
+ // Validate every rendered body, author, timestamp and metadata against the
+ // structured response, not merely the count. Whitespace at message edges
+ // is normalized only for comparison; the actual sent body is untouched.
+ const matches=parsed.length===evidenceMessages.length&&parsed.every((p,i)=>{
+  const m=evidenceMessages[i]
+  const suffix='\n[Metadados: id='+m.id+'; tipo='+maskAuditText(m.authorType.replace(/[\r\n]/g,' '))+'; visibilidade='+maskAuditText(m.visibility.replace(/[\r\n]/g,' '))+'; anexos='+m.attachmentCount+']'
+  const expected=(m.text+suffix).trim()
+  return p.author===m.author.trim()&&p.time===m.time&&p.text===expected
+ })
+ if(!matches)throw Error('transcript_render_mismatch')
  return {transcript:rendered,messages:evidenceMessages}
 }
 
 export function reconcileStructuredAuditTranscript(payload:unknown,reference:unknown,ticket:string):string{
  return buildStructuredAuditSource(payload,reference,ticket).transcript
+}
+
+
+// Independent /transcript comparison is diagnostic until the provider's
+// presentation differences are understood. No raw messages leave the server.
+export function compareAuditReference(payload:unknown,reference:unknown,ticket:string){
+ const source=readStructuredAuditMessages(payload,ticket)
+ if(typeof reference!=='string')throw Error('transcript_shape_unverified')
+ const parsed=parseAuditMessages(reference)
+ const normalize=(s:string)=>s.replace(/\r\n/g,'\n').trim()
+ const utcStamp=(m:StructuredAuditMessage)=>{const iso=new Date(m.createdAt).toISOString();return iso.slice(8,10)+'/'+iso.slice(5,7)+'/'+iso.slice(0,4)+' '+iso.slice(11,19)}
+ const mismatches:{index:number;id:string;source_chars:number;reference_chars:number;author_match:boolean;timestamp_match:boolean;body_match:boolean;body_match_after_whitespace:boolean}[]=[]
+ let bodyMatches=0,authorMatches=0,timeMatches=0,whitespaceMatches=0
+ for(let i=0;i<source.length;i++){
+  const m=source[i],r=parsed[i]
+  const a=!!r&&r.author.replace(/ \[nota interna\]$/i,'').trim()===m.author.trim()
+  const t=!!r&&[utcStamp(m),utcStamp(m).slice(0,16),m.time,m.time.slice(0,16)].includes(r.time)
+  const body=!!r&&normalize(r.text)===normalize(m.text)
+  const ws=!!r&&r.text.replace(/\s+/g,' ').trim()===m.text.replace(/\s+/g,' ').trim()
+  if(a)authorMatches++;if(t)timeMatches++;if(body)bodyMatches++;if(ws)whitespaceMatches++
+  if(!a||!t||!body)mismatches.push({index:i+1,id:m.id,source_chars:m.text.length,reference_chars:r?.text.length??0,author_match:a,timestamp_match:t,body_match:body,body_match_after_whitespace:ws})
+ }
+ return {structured_messages:source.length,reference_messages:parsed.length,author_matches:authorMatches,timestamp_matches:timeMatches,body_matches:bodyMatches,body_matches_after_whitespace:whitespaceMatches,all_reference_messages_match:parsed.length===source.length&&mismatches.length===0,mismatches}
 }
