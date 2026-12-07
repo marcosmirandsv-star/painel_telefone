@@ -42,7 +42,7 @@ export function hasMessageEvidence(messages: AuditMessage[], evidence: {author:s
   const time=evidence.time.trim()
   if(!author||!time||!evidence.quote.trim())return false
   const matches=messages.filter(m=>m.author.toLocaleLowerCase('pt-BR')===author
-    && (m.time===time || /^\d{2}:\d{2}(?::\d{2})?$/.test(time) && (m.time.split(' ').at(-1)===time || m.time.split(' ').at(-1)?.slice(0,5)===time))
+    && (m.time===time || m.time.length===19&&time.length===16&&m.time.slice(0,16)===time || /^\d{2}:\d{2}(?::\d{2})?$/.test(time) && (m.time.split(' ').at(-1)===time || m.time.split(' ').at(-1)?.slice(0,5)===time))
     && m.text.includes(evidence.quote))
   return matches.length===1
 }
