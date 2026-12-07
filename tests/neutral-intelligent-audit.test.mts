@@ -3,7 +3,7 @@ import test from 'node:test'
 import {auditPrompt,validateAudit} from '../src/lib/neutral-intelligent-audit.ts'
 
 const transcript='[29/11/2026 18:06] Cliente: A integração falhou novamente.\n[29/11/2026 18:07] Analista: Vou acompanhar a solicitação com a equipe técnica.'
-const valid={classification:{recommendation:'retain',analyst_responsibility:'not_identified',primary_cause:'Falha na integração',secondary_factors:'Espera anterior'},context:'O cliente relata recorrência de uma falha na integração bancária.',timeline_analysis:'A fala do analista ocorreu um minuto depois do relato do cliente.',timeline:[{time:'18:06',actor:'Cliente',event:'Relatou falha',elapsed:'—'}],evidence:[{author:'Cliente',time:'18:06',quote:'A integração falhou novamente.',interpretation:'O cliente relata recorrência'}],competencies:'O analista reconheceu o caso e informou o encaminhamento com clareza.',responsibilities:{analyst:'Acompanhamento comunicado.',ai:'Não identificado.',operation:'Equipe técnica envolvida.',product:'Falha reportada.',customer:'Relatou recorrência.'},actions:[{owner:'operação',action:'Acompanhar a solicitação.'}],final_opinion:'A insatisfação decorre predominantemente da falha da integração, segundo o relato.',manager_reason:'O cliente relatou falha recorrente e o analista informou acompanhamento técnico.'}
+const valid={classification:{recommendation:'retain',analyst_responsibility:'not_identified',decision_basis:'insufficient_exclusion_evidence',decision_basis_reason:'A conversa não comprova falha humana nem causa de exclusão do CSAT individual.',primary_cause:'Falha na integração',secondary_factors:'Espera anterior'},context:'O cliente relata recorrência de uma falha na integração bancária.',timeline_analysis:'A fala do analista ocorreu um minuto depois do relato do cliente.',timeline:[{time:'18:06',actor:'Cliente',event:'Relatou falha',elapsed:'—'}],evidence:[{author:'Cliente',time:'29/11/2026 18:06',quote:'A integração falhou novamente.',interpretation:'O cliente relata recorrência'}],competencies:'O analista reconheceu o caso e informou o encaminhamento com clareza.',responsibilities:{analyst:'Acompanhamento comunicado.',ai:'Não identificado.',operation:'Equipe técnica envolvida.',product:'Falha reportada.',customer:'Relatou recorrência.'},actions:[{owner:'operação',action:'Acompanhar a solicitação.'}],final_opinion:'A insatisfação decorre predominantemente da falha da integração, segundo o relato.',manager_reason:'O cliente relatou falha recorrente e o analista informou acompanhamento técnico.'}
 
 test('aceita um relatório conclusivo com evidência literal',()=>{
  assert.equal(validateAudit(valid,transcript).classification.recommendation,'retain')
@@ -18,3 +18,9 @@ test('o prompt não recebe decisão gerencial e delimita transcrição não conf
  assert.match(prompt,/decisão final pertence exclusivamente à gestão/)
 })
 
+
+test('não atribui frase da IA ao analista no mesmo horário',()=>{
+ const mixed=transcript+'\n[29/11/2026 18:07] Sistema: Vou verificar o problema.'
+ const altered={...valid,evidence:[{author:'Analista',time:'29/11/2026 18:07',quote:'Vou verificar o problema.',interpretation:'Frase indevidamente atribuída.'}]}
+ assert.throws(()=>validateAudit(altered,mixed),/invalid_evidence/)
+})
