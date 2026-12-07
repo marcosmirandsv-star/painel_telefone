@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {extractNeutralAuditTranscript,parseAuditMessages,hasMessageEvidence,readStructuredAuditMessages,reconcileStructuredAuditTranscript,buildStructuredAuditSource,compareAuditReference} from './neutral-audit-transcript'
+import {extractNeutralAuditTranscript,parseAuditMessages,hasMessageEvidence,readStructuredAuditMessages,reconcileStructuredAuditTranscript,buildStructuredAuditSource,compareAuditReference,buildVerifiedPlainAuditSource} from './neutral-audit-transcript'
 
 test('preserves long conversation, repeated messages and final human reply',()=>{
  const source='[03/12/2026 13:52] Sistema: '+ 'orientação '.repeat(3500)+'\n[03/12/2026 13:53] Cliente: Ainda não resolveu\n[03/12/2026 13:54] Cliente: Ainda não resolveu\n[04/12/2026 17:58] Analista: Vou verificar o problema.'
@@ -101,4 +101,21 @@ test('reference comparison accepts only verified paragraph and whitespace presen
  const source=buildStructuredAuditSource(payload,reference,'1')
  assert.equal(source.messages[0].text,messages[0].body)
  assert.ok(source.transcript.includes(messages[0].body))
+})
+
+
+test('verified plain-text capture retains full visible conversation and original identity',()=>{
+ const messages=[fixture(1,'<p>Primeira resposta integral.</p><p>Valor 123.</p>'),fixture(2,'<p>Última resposta integral.</p>')]
+ const payload={id:1,messages}
+ const reference='[04/12/2026 17:58] Analista: Primeira resposta integral.\nValor 123.\n[04/12/2026 17:58] Analista: Última resposta integral.'
+ const result=buildVerifiedPlainAuditSource(payload,reference,'1')
+ assert.equal(result.presentation,'verified_plain_text')
+ assert.equal(result.messages.length,2)
+ assert.equal(result.messages[0].text,'Primeira resposta integral.\nValor 123.')
+ assert.equal(result.messages[0].id,'1')
+ assert.equal(result.messages[0].time,'04/12/2026 14:58:00')
+ assert.ok(result.rawTranscript.includes('<p>'))
+ assert.ok(!result.transcript.includes('<p>'))
+ assert.ok(result.transcript.includes('Última resposta integral.'))
+ assert.equal(buildVerifiedPlainAuditSource(payload,reference.replace('123','124'),'1').presentation,'structured')
 })
