@@ -55,6 +55,76 @@ async function authorizePreviewPilot(request:Request){
 
 export async function GET(request:Request){return handle(async()=>{
  const params=new URL(request.url).searchParams
+ if(params.get('vanessa_resolution_diagnostic')==='1'){
+  if(params.size!==1)throw new ApiError(400,'Parâmetros inválidos.')
+  await authorizePreviewPilot(request)
+  const key=process.env.CLICKDESK_API_KEY?.trim(),account=process.env.CLICKDESK_ACCOUNT_ID?.trim()
+  if(!key||!account)throw new ApiError(503,'ClickDesk indisponível.')
+  const start=Date.parse('2026-12-05T03:00:00Z'),end=Date.parse('2026-12-06T03:00:00Z')
+  const deadline=Date.now()+100000
+  let calls=0,pages=0,rows=0,hasMore=true,stopReason='page_limit'
+  const get=async(path:string)=>{
+   if(calls>=40||Date.now()>=deadline)throw Error('diagnostic_limit')
+   calls++
+   const response=await fetch('https://api.desk.click.app/api/v1'+path,{method:'GET',headers:{Authorization:'Bearer '+key,'X-Account-Id':account,Accept:'application/json'},cache:'no-store',signal:AbortSignal.timeout(Math.min(15000,Math.max(1,deadline-Date.now())))})
+   if(!response.ok)throw Error('source_http_'+response.status)
+   return response.json()
+  }
+  const obj=(v:unknown):Record<string,unknown>=>v&&typeof v==='object'&&!Array.isArray(v)?v as Record<string,unknown>:{}
+  const txt=(v:unknown)=>typeof v==='string'||typeof v==='number'?String(v):''
+  const normalize=(v:unknown)=>txt(v).normalize('NFKC').trim().toLowerCase()
+  const person=(v:unknown)=>normalize(v)==='vanessa silva'||normalize(obj(v).name)==='vanessa silva'||normalize(obj(v).full_name)==='vanessa silva'
+  const number=(v:unknown)=>/^\d{1,20}$/.test(txt(v))?txt(v):null
+  const candidates=new Map<string,{id:string;number:string|null}>()
+  const matches:Array<{ticket_id:string;ticket_number:string|null;resolved_at:string;actor:string;status:string}>=[]
+  const checked:Array<{ticket_id:string;ticket_number:string|null;events_on_day:number;resolution_candidates:number;confirmed:boolean}>=[]
+  try{
+   for(let page=1;page<=10;page++){
+    const raw=await get('/tickets?inbox=all&view=all&stage=team&sort=id&dir=desc&per_page=500&page='+page)
+    const p=obj(raw),data=obj(p.data),list=Array.isArray(raw)?raw:p.tickets??data.tickets??p.data
+    if(!Array.isArray(list))throw Error('list_shape_unverified')
+    pages++;rows+=list.length
+    for(const value of list){
+     const t=obj(value),id=number(t.id)
+     if(!id)continue
+     const created=Date.parse(txt(t.created_at)),updated=Date.parse(txt(t.updated_at))
+     if(Number.isFinite(created)&&created>=end||Number.isFinite(updated)&&updated<start)continue
+     // Name is only a candidate discovery hint. Actual resolution requires explicit event evidence.
+     const related=JSON.stringify(t).toLowerCase().includes('vanessa silva')||[t.owner,t.agent,t.assignee,t.attended_by].some(person)||[t.owner_id,t.agent_id,t.assignee_id,t.attended_id].some(v=>txt(v)==='87')
+     if(related)candidates.set(id,{id,number:number(t.number)})
+    }
+    const last=Number(p.last_page??obj(p.meta).last_page??data.last_page)
+    if(Number.isFinite(last)&&last>=1&&page>=last||list.length===0){hasMore=false;stopReason='list_end';break}
+   }
+   for(const candidate of candidates.values()){
+    if(calls>=40||Date.now()>=deadline){stopReason='diagnostic_limit';break}
+    const raw=await get('/tickets/'+candidate.id+'/events')
+    const p=obj(raw),data=obj(p.data),events=Array.isArray(raw)?raw:p.events??data.events??p.data
+    if(!Array.isArray(events))throw Error('event_shape_unverified')
+    const onDay=events.map(obj).filter(e=>{const at=Date.parse(txt(e.created_at??e.timestamp));return at>=start&&at<end})
+    let resolutions=0,confirmed=false
+    for(const e of onDay){
+     const target=e.to??e.new??e.new_value, status=normalize(obj(target).name||obj(target).label||target)
+     const field=normalize(e.field),type=normalize(e.type??e.event_type??e.action)
+     if(!(field==='status'&&['closed','resolved','resolvido','fechado','encerrado'].includes(status)||['resolved','ticket_resolved','closed','ticket_closed'].includes(type)))continue
+     resolutions++
+     const actor=e.actor??e.user??e.agent??e.author
+     const actorConfirmed=person(actor)||person(e.actor_name)||person(e.user_name)||person(e.author_name)
+     if(!actorConfirmed)continue
+     matches.push({ticket_id:candidate.id,ticket_number:candidate.number,resolved_at:new Date(Date.parse(txt(e.created_at??e.timestamp))).toISOString(),actor:'Vanessa Silva',status:status||type})
+     confirmed=true
+    }
+    checked.push({ticket_id:candidate.id,ticket_number:candidate.number,events_on_day:onDay.length,resolution_candidates:resolutions,confirmed})
+   }
+  }catch(e){
+   const code=e instanceof Error?e.message:'unknown'
+   stopReason=/^(source_http_\d{3}|diagnostic_limit|list_shape_unverified|event_shape_unverified)$/.test(code)?code:'source_unavailable'
+  }
+  const unique=[...new Map(matches.map(m=>[m.ticket_id,m])).values()]
+  return json({analyst:'Vanessa Silva',date:'2026-12-05',official_resolved:3,verified:unique.length,tickets:unique,
+   candidates:checked,candidate_count:candidates.size,pages_scanned:pages,records_scanned:rows,requests:calls,stop_reason:stopReason,list_has_more:hasMore,
+   global_completeness_proven:false,notes:'Busca limitada por registros recentes e indícios de autoria. Não considera proprietário atual como prova; evento de resolução explícito exigido. Sem gravações ou IA.',writes:0,model_calls:0})
+ }
  if(params.get('source_diagnostic')==='1'){
   if(process.env.VERCEL_ENV!=='preview'||params.size!==2||params.get('ticket_id')!=='1137819')throw new ApiError(404,'Diagnóstico indisponível.')
   await authorizePreviewPilot(request)
