@@ -384,6 +384,8 @@ export default function Home() {
   const [message, setMessage] = useState('')
   const [diagnosticResult,setDiagnosticResult]=useState('')
   const [pilotStarted,setPilotStarted]=useState(false)
+  const [vanessaDiagnosticStarted,setVanessaDiagnosticStarted]=useState(false)
+  const [vanessaDiagnosticResult,setVanessaDiagnosticResult]=useState('')
   const [pilotResult,setPilotResult]=useState('')
 
   useEffect(() => {
@@ -1367,6 +1369,20 @@ export default function Home() {
               }catch{setPilotResult('Não foi possível concluir o piloto. Informe a gestão técnica; não repita automaticamente.')}
             }}>Gerar parecer V4 de teste — #1193671</button>
             {pilotResult && <textarea readOnly rows={24} className="mt-2 w-full" value={pilotResult}/>}
+            <button type="button" className="secondary-button mt-3" disabled={vanessaDiagnosticStarted} onClick={async()=>{
+              if(vanessaDiagnosticStarted)return
+              setVanessaDiagnosticStarted(true)
+              setVanessaDiagnosticResult('Consultando registros e eventos do ClickDesk, somente leitura.')
+              try{
+                const {data}=await supabase.auth.getSession()
+                if(!data.session)throw new Error('Sessão indisponível.')
+                const response=await fetch('/api/clickdesk/neutral-intelligent?vanessa_resolution_diagnostic=1',{headers:{Authorization:'Bearer '+data.session.access_token},cache:'no-store'})
+                const result=await response.json()
+                setVanessaDiagnosticResult(JSON.stringify({status:response.status,result},null,2))
+              }catch{setVanessaDiagnosticResult('Consulta não concluída. Não repita automaticamente.')}
+            }}>Consultar tickets resolvidos — Vanessa — 05/12/2026</button>
+            {vanessaDiagnosticResult && <textarea readOnly rows={24} className="mt-2 w-full" value={vanessaDiagnosticResult}/>}
+
 
           </section>
         )}
