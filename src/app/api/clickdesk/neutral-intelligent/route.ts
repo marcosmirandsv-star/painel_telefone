@@ -2,7 +2,7 @@ import {createClient} from '@supabase/supabase-js'
 import {ApiError,authorizeClickDeskSessionClient,handle,json,bearer} from '@/lib/chat-integration-server'
 import {isChatProductionEnabled} from '@/lib/chat-production-gate'
 import {productionReadAdmin} from '@/lib/clickdesk-final-owner-server'
-import {extractTranscriptText} from '@/lib/clickdesk-qualitative'
+import {reconcileStructuredAuditTranscript} from '@/lib/neutral-audit-transcript'
 import {requestNeutralAuditModel} from '@/lib/neutral-audit-provider'
 import {NEUTRAL_AUDIT_PROMPT_VERSION,auditPrompt,hashTranscript,validateAudit} from '@/lib/neutral-intelligent-audit'
 
@@ -14,18 +14,20 @@ const hashPattern=/^[a-f0-9]{64}$/i
 async function source(ticket:string){
  const key=process.env.CLICKDESK_API_KEY?.trim(),account=process.env.CLICKDESK_ACCOUNT_ID?.trim()
  if(!key||!account)throw new ApiError(503,'ClickDesk indisponível para auditoria.')
- for(const suffix of ['/transcript','']){
+ const load=async(suffix:string)=>{
   const response=await fetch('https://api.desk.click.app/api/v1/tickets/'+encodeURIComponent(ticket)+suffix,{
    headers:{Authorization:'Bearer '+key,'X-Account-Id':account,Accept:'application/json'},cache:'no-store',signal:AbortSignal.timeout(25000),
-  }).catch(()=>null)
-  if(!response?.ok)continue
-  const body=await response.text().catch(()=>'')
-  let payload:unknown=null
-  try{payload=JSON.parse(body)}catch{if(response.headers.get('content-type')?.includes('text/plain'))payload=body}
-  const transcript=payload?extractTranscriptText(payload):''
-  if(transcript.trim().length>=100)return transcript
+  })
+  if(!response.ok)throw Error('source_http_'+response.status)
+  const body=await response.text()
+  try{return JSON.parse(body)}catch{if(suffix==='/transcript'&&response.headers.get('content-type')?.includes('text/plain'))return body;throw Error('transcript_shape_unverified')}
  }
- throw new ApiError(503,'O ClickDesk não retornou uma transcrição textual utilizável.')
+ try{
+  const [payload,reference]=await Promise.all([load(''),load('/transcript')])
+  return reconcileStructuredAuditTranscript(payload,reference,ticket)
+ }catch{
+  throw new ApiError(503,'Não foi possível comprovar a integridade da conversa do ClickDesk. Auditoria não executada.')
+ }
 }
 async function context(request:Request,ticket:unknown,sourceHash:unknown){
  if(!isChatProductionEnabled())throw new ApiError(404,'Auditoria indisponível.')
