@@ -107,10 +107,24 @@ export function reconcileStructuredAuditTranscript(payload:unknown,reference:unk
 // Independent /transcript comparison is diagnostic until the provider's
 // presentation differences are understood. No raw messages leave the server.
 // Compare presentation only: recognize plain paragraph and line-break
-// tags from the structured API. Never remove arbitrary tags, attributes,
+// tags and the observed Quill monospace span from the structured API. Never remove arbitrary tags, attributes,
 // words, digits or punctuation. Keep the original outbound body unchanged.
 function normalizeReferencePresentation(text:string,structured:boolean){
- const visible=structured?text.replace(/<\/?p>/gi,' ').replace(/<br\s*\/?>/gi,' '):text
+ let visible=text
+ if(structured){
+  // Only recognize the observed Quill presentation span and existing paragraph
+  // and line-break tags. Preserve unknown markup and all visible content.
+  const hasKnownHtml=/<\/?p>|<br\s*\/?>|<span class="ql-font-monospace">[^<>]*<\/span>/i.test(text)
+  if(hasKnownHtml){
+   visible=text.replace(/<span class="ql-font-monospace">([^<>]*)<\/span>/gi,'$1')
+    .replace(/<\/?p>/gi,' ').replace(/<br\s*\/?>/gi,' ')
+    // Decode one HTML entity layer only, in the structured HTML body.
+    .replace(/&(amp|lt|gt|quot|apos|nbsp|#39|#160|#62|#60|#38|#34);/gi,entity=>{
+     const decoded:Record<string,string>={'&amp;':'&','&lt;':'<','&gt;':'>','&quot;':'"','&apos;':"'",'&nbsp;':' ','&#39;':"'",'&#160;':' ','&#62;':'>','&#60;':'<','&#38;':'&','&#34;':'"'}
+     return decoded[entity.toLowerCase()]??entity
+    })
+  }
+ }
  return visible.replace(/\s+/g,' ').trim()
 }
 export function compareAuditReference(payload:unknown,reference:unknown,ticket:string){
