@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {extractNeutralAuditTranscript,parseAuditMessages,hasMessageEvidence,readStructuredAuditMessages,reconcileStructuredAuditTranscript,buildStructuredAuditSource} from './neutral-audit-transcript'
+import {extractNeutralAuditTranscript,parseAuditMessages,hasMessageEvidence,readStructuredAuditMessages,reconcileStructuredAuditTranscript,buildStructuredAuditSource,compareAuditReference} from './neutral-audit-transcript'
 
 test('preserves long conversation, repeated messages and final human reply',()=>{
  const source='[03/12/2026 13:52] Sistema: '+ 'orientação '.repeat(3500)+'\n[03/12/2026 13:53] Cliente: Ainda não resolveu\n[03/12/2026 13:54] Cliente: Ainda não resolveu\n[04/12/2026 17:58] Analista: Vou verificar o problema.'
@@ -67,4 +67,21 @@ test('keeps original ids and excludes generated metadata from literal evidence',
  assert.ok(source.transcript.includes('id=123;'))
  assert.equal(hasMessageEvidence(source.messages,{author:'Analista',time:'04/12/2026 14:58:00',quote:'Resposta do analista.'}),true)
  assert.equal(hasMessageEvidence(source.messages,{author:'Analista',time:'04/12/2026 14:58:00',quote:'visibilidade=public'}),false)
+})
+
+test('independent reference comparison detects same-count altered body and authorship',()=>{
+ const messages=[fixture(1,'Primeira resposta integral.'),fixture(2,'Última resposta integral.')]
+ const payload={id:1,messages}
+ const good='[04/12/2026 17:58] Analista: Primeira resposta integral.\n[04/12/2026 17:58] Analista: Última resposta integral.'
+ assert.equal(compareAuditReference(payload,good,'1').all_reference_messages_match,true)
+ const bad=compareAuditReference(payload,good.replace('Última resposta integral.','Última resposta.').replace('Analista: Primeira','Sistema: Primeira'),'1')
+ assert.equal(bad.all_reference_messages_match,false)
+ assert.equal(bad.body_matches,1)
+ assert.equal(bad.author_matches,1)
+ assert.equal(bad.mismatches.length,2)
+})
+test('literal evidence accepts unique full date with minute precision against exact seconds',()=>{
+ const messages=[{id:'1',time:'04/12/2026 14:58:43',author:'Analista',text:'Resposta integral.'}]
+ assert.equal(hasMessageEvidence(messages,{time:'04/12/2026 14:58',author:'Analista',quote:'Resposta integral.'}),true)
+ assert.equal(hasMessageEvidence([...messages,{...messages[0],id:'2'}],{time:'04/12/2026 14:58',author:'Analista',quote:'Resposta integral.'}),false)
 })
