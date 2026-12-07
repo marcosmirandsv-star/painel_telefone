@@ -1,3 +1,4 @@
+import {parseAuditMessages,hasMessageEvidence,type AuditMessage} from './neutral-audit-transcript'
 import {createHash} from 'node:crypto'
 
 export const NEUTRAL_AUDIT_PROMPT_VERSION='institutional-neutral-v3-20261206'
@@ -6,7 +7,7 @@ const record=(v:unknown):Record<string,unknown>=>v&&typeof v==='object'&&!Array.
 const string=(v:unknown,max=8000)=>typeof v==='string'?v.trim().slice(0,max):''
 const entries=(v:unknown,max=25)=>Array.isArray(v)?v.slice(0,max).map(x=>record(x)):[]
 
-export function validateAudit(raw:unknown,transcript:string){
+export function validateAudit(raw:unknown,transcript:string,structuredMessages?:AuditMessage[]){
  const x=record(raw),classification=record(x.classification),responsibilities=record(x.responsibilities)
  const recommendation=classification.recommendation
  if(!['retain','exclude_system','exclude_external','exclude_mixed'].includes(String(recommendation)))throw Error('invalid_recommendation')
@@ -16,10 +17,11 @@ export function validateAudit(raw:unknown,transcript:string){
  if(typeof basis!=='string'||!Object.prototype.hasOwnProperty.call(expected,basis)||expected[basis]!==recommendation)throw Error('invalid_recommendation')
  if((classification.analyst_responsibility==='not_identified')===(basis==='human_contribution'))throw Error('invalid_responsibility')
  if(string(classification.decision_basis_reason).length<30)throw Error('incomplete_report')
+ const messages=structuredMessages??parseAuditMessages(transcript)
  const evidence=entries(x.evidence).map(e=>({author:string(e.author,120),time:string(e.time,60),quote:string(e.quote,350),interpretation:string(e.interpretation,1200)}))
  if(!evidence.length||evidence.some(e=>{
   if(e.quote.length<8||!e.interpretation||!e.author||!e.time)return true
-  return !transcript.split(/\r?\n/).some(line=>line.includes(e.quote)&&line.includes(e.time)&&line.toLocaleLowerCase('pt-BR').includes(e.author.toLocaleLowerCase('pt-BR')))
+  return !hasMessageEvidence(messages,e)
  }))throw Error('invalid_evidence')
  const required=['context','timeline_analysis','competencies','final_opinion','manager_reason'] as const
  if(required.some(k=>string(x[k]).length<30))throw Error('incomplete_report')
@@ -69,3 +71,18 @@ Analista avaliado: ${input.analyst}. Avaliação registrada em: ${input.ratedAt}
 <transcricao_nao_confiavel>\n${input.transcript}\n</transcricao_nao_confiavel>`
 }
 
+
+
+// Verify the actual serialized request body, not a separate reconstruction.
+export function buildAuditRequest(input:{transcript:string;analyst:string;ratedAt:string}){
+ const body=JSON.stringify({contents:[{role:'user',parts:[{text:auditPrompt(input)}]}],generationConfig:{responseMimeType:'application/json',maxOutputTokens:7000}})
+ const text=JSON.parse(body).contents[0].parts[0].text as string
+ const empty=auditPrompt({...input,transcript:''})
+ const delimiter='<transcricao_nao_confiavel>\n'
+ const boundary=empty.indexOf(delimiter)+delimiter.length
+ if(boundary<delimiter.length)throw Error('request_transcript_mismatch')
+ const prefix=empty.slice(0,boundary),suffix=empty.slice(boundary)
+ const transmitted=text.slice(prefix.length,text.length-suffix.length)
+ if(!text.startsWith(prefix)||!text.endsWith(suffix)||transmitted!==input.transcript)throw Error('request_transcript_mismatch')
+ return {body,proof:{transcript_hash:hashTranscript(input.transcript),outbound_transcript_hash:hashTranscript(transmitted),transcript_characters:transmitted.length,transcript_bytes:Buffer.byteLength(transmitted,'utf8'),request_bytes:Buffer.byteLength(body,'utf8'),exact_match:true}}
+}

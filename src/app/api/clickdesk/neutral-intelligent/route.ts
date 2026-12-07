@@ -1,30 +1,15 @@
 import {ApiError,authorizeClickDeskSessionClient,handle,json} from '@/lib/chat-integration-server'
 import {isChatProductionEnabled} from '@/lib/chat-production-gate'
 import {productionReadAdmin} from '@/lib/clickdesk-final-owner-server'
-import {extractTranscriptText} from '@/lib/clickdesk-qualitative'
-import {NEUTRAL_AUDIT_PROMPT_VERSION,auditPrompt,hashTranscript,validateAudit} from '@/lib/neutral-intelligent-audit'
+import {loadNeutralAuditTranscript as source,loadNeutralAuditSource} from '@/lib/neutral-audit-source-server'
+import {requestNeutralAuditModel} from '@/lib/neutral-audit-provider'
+import {NEUTRAL_AUDIT_PROMPT_VERSION,buildAuditRequest,hashTranscript,validateAudit} from '@/lib/neutral-intelligent-audit'
 
 export const runtime='nodejs'
 export const maxDuration=300
 const idPattern=/^\d{1,20}$/
 const hashPattern=/^[a-f0-9]{64}$/i
 
-async function source(ticket:string){
- const key=process.env.CLICKDESK_API_KEY?.trim(),account=process.env.CLICKDESK_ACCOUNT_ID?.trim()
- if(!key||!account)throw new ApiError(503,'ClickDesk indisponível para auditoria.')
- for(const suffix of ['/transcript','']){
-  const response=await fetch('https://api.desk.click.app/api/v1/tickets/'+encodeURIComponent(ticket)+suffix,{
-   headers:{Authorization:'Bearer '+key,'X-Account-Id':account,Accept:'application/json'},cache:'no-store',signal:AbortSignal.timeout(25000),
-  }).catch(()=>null)
-  if(!response?.ok)continue
-  const body=await response.text().catch(()=>'')
-  let payload:unknown=null
-  try{payload=JSON.parse(body)}catch{if(response.headers.get('content-type')?.includes('text/plain'))payload=body}
-  const transcript=payload?extractTranscriptText(payload):''
-  if(transcript.trim().length>=100)return transcript
- }
- throw new ApiError(503,'O ClickDesk não retornou uma transcrição textual utilizável.')
-}
 async function context(request:Request,ticket:unknown,sourceHash:unknown){
  if(!isChatProductionEnabled())throw new ApiError(404,'Auditoria indisponível.')
  const access=await authorizeClickDeskSessionClient(request)
@@ -73,6 +58,7 @@ export async function GET(request:Request){return handle(async()=>{
 })}
 
 export async function POST(request:Request){return handle(async()=>{
+ const requestStarted=Date.now()
  const input=await request.json().catch(()=>null)
  if(!input||typeof input!=='object'||Array.isArray(input))throw new ApiError(400,'Solicitação inválida.')
  const {ticket_id,source_hash,reprocess}=input as Record<string,unknown>
@@ -86,7 +72,8 @@ export async function POST(request:Request){return handle(async()=>{
  }
  if(reprocess!==undefined&&typeof reprocess!=='boolean')throw new ApiError(400,'Opção inválida.')
  const c=await context(request,ticket_id,source_hash)
- const transcript=await source(ticket_id as string)
+ const {transcript,messages,referenceComparison}=await loadNeutralAuditSource(ticket_id as string)
+ if(!referenceComparison.all_reference_messages_equivalent)throw new ApiError(503,'A integridade da conversa não pôde ser confirmada. A auditoria não foi enviada à IA.')
  const transcriptHash=hashTranscript(transcript)
  const claim=await c.admin.rpc('claim_clickdesk_neutral_audit',{
   p_ticket:ticket_id,p_source_hash:source_hash,p_transcript_hash:transcriptHash,p_prompt_version:NEUTRAL_AUDIT_PROMPT_VERSION,
@@ -110,18 +97,18 @@ export async function POST(request:Request){return handle(async()=>{
   if(!key)throw Error('provider_unavailable')
   model=process.env.GEMINI_MODEL??'gemini-3.5-flash-lite'
   await phase('analyzing_evidence')
-  const response=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(model)+':generateContent',{
-   method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key},signal:AbortSignal.timeout(180000),
-   body:JSON.stringify({contents:[{role:'user',parts:[{text:auditPrompt({transcript,analyst:c.analyst,ratedAt:c.rating.rated_at})}]}],generationConfig:{responseMimeType:'application/json',maxOutputTokens:7000}}),
-  })
-  if(!response.ok)throw Error('provider_http_'+response.status)
+  const response=await requestNeutralAuditModel(
+   'https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(model)+':generateContent',
+   key,buildAuditRequest({transcript,analyst:c.analyst,ratedAt:c.rating.rated_at}).body,fetch,Math.min(Date.now()+120000,requestStarted+220000)
+  )
   const payload=await response.json()
   const candidate=payload?.candidates?.[0]
   if(candidate?.finishReason!=='STOP')throw Error('provider_incomplete')
   const content=(candidate?.content?.parts??[]).filter((part:{thought?:boolean})=>!part.thought).map((part:{text?:string})=>part.text??'').join('')
   await phase('validating_report')
-  const report=validateAudit(JSON.parse(content),transcript)
-  if(hashTranscript(await source(ticket_id as string))!==transcriptHash)throw Error('source_changed')
+  const report=validateAudit(JSON.parse(content),transcript,messages)
+  const finalSource=await loadNeutralAuditSource(ticket_id as string)
+  if(!finalSource.referenceComparison.all_reference_messages_equivalent||hashTranscript(finalSource.transcript)!==transcriptHash)throw Error('source_changed')
   const saved=await finish(report,model,null)
   if(saved.error||saved.data!==true)throw Error('source_changed')
   return json({state:'completed',id,report})

@@ -1,28 +1,11 @@
 import {ApiError,authorizeClickDeskSessionClient,handle,json} from '@/lib/chat-integration-server'
 import {isChatProductionEnabled} from '@/lib/chat-production-gate'
 
-import {extractTranscriptText} from '@/lib/clickdesk-qualitative'
+import {loadNeutralAuditTranscript as verifiedTranscript} from '@/lib/neutral-audit-source-server'
 import {createHash} from 'node:crypto'
 import {productionReadAdmin} from '@/lib/clickdesk-final-owner-server'
 export const runtime='nodejs'
 export const maxDuration=60
-
-async function verifiedTranscript(ticketId:string){
- const key=process.env.CLICKDESK_API_KEY?.trim(),account=process.env.CLICKDESK_ACCOUNT_ID?.trim()
- if(!key||!account)throw new ApiError(503,'Conversa indisponível para revisão manual.')
- for(const suffix of ['/transcript','']){
-  const response=await fetch('https://api.desk.click.app/api/v1/tickets/'+encodeURIComponent(ticketId)+suffix,{
-   headers:{Authorization:'Bearer '+key,'X-Account-Id':account,Accept:'application/json'},cache:'no-store',signal:AbortSignal.timeout(20000),
-  }).catch(()=>null)
-  if(!response?.ok)continue
-  const body=await response.text().catch(()=>'')
-  let payload:unknown=null
-  try{payload=JSON.parse(body)}catch{if(response.headers.get('content-type')?.includes('text/plain'))payload=body}
-  const transcript=payload?extractTranscriptText(payload):''
-  if(transcript.trim().length>=100)return transcript
- }
- throw new ApiError(503,'O ClickDesk não disponibilizou a conversa para conferir a exclusão. Tente novamente.')
-}
 
 export async function POST(request:Request){return handle(async()=>{
  if(!isChatProductionEnabled())throw new ApiError(404,'Revisão indisponível.')
