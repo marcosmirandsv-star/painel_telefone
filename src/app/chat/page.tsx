@@ -1491,6 +1491,25 @@ function QualitativeAnalysisCard({
   )
 }
 
+function AnalystTicketFeedback({result,category}:{result:ClickDeskQualitativeResponse;category:'positive'|'negative'}){
+  if(result.error||!result.analysis)return <p role="status" className="mt-3 text-sm text-amber-100">{result.error||'A análise deste atendimento ainda não está disponível.'}</p>
+  const a=result.analysis
+  const positive=category==='positive'
+  return <section className="mt-3 space-y-3 rounded-lg border border-white/10 p-4 text-sm leading-6">
+    <h4 className="font-semibold text-slate-100">{positive?'O que contribuiu para a boa experiência?':'O que pode explicar a avaliação negativa?'}</h4>
+    <p className="text-xs text-slate-400">{result.validation_status==='approved'?'Análise selecionada pela gestão para feedback.':'Leitura da IA ainda não selecionada pela gestão para feedback.'} A nota não comprova, sozinha, a causa da avaliação.</p>
+    <div><strong>Contexto do atendimento</strong><p>{a.primary_cause.summary}</p></div>
+    <div><strong>{positive?'Condutas observadas':'Possível motivo da insatisfação'}</strong><p>{positive?a.cx_coaching.observable_analyst_behavior:a.cx_coaching.negative_rating_hypothesis}</p></div>
+    {!positive&&<div><strong>O que estava sob seu controle</strong><p>{a.controllability.summary}</p><p className="mt-1">{a.human_influence.summary}</p></div>}
+    <div><strong>{positive?'O que vale manter':'Como conduzir um caso semelhante'}</strong>
+      <p>{positive?(a.analyst_takeaway.kind==='maintain'?a.analyst_takeaway.summary:'A análise não identificou uma prática específica a manter com segurança.'):(a.analyst_takeaway.kind==='develop'?a.analyst_takeaway.summary:a.cx_journey?.source==='generated'?a.cx_journey.analyst_action:a.cx_coaching.practice_to_improve)}</p>
+      {!positive&&a.cx_coaching.suggested_phrase&&<p className="mt-2 italic text-slate-300">Exemplo de abordagem: “{a.cx_coaching.suggested_phrase}”</p>}
+    </div>
+    {a.evidence_summary.length>0&&<details><summary className="cursor-pointer text-slate-300">Evidências da conversa</summary><ul className="mt-2 list-disc pl-5">{a.evidence_summary.map((value,i)=><li key={i}>{value}</li>)}</ul></details>}
+    <p className="text-xs text-slate-400">{a.cx_coaching.attribution_caution}{a.limitations.length>0?' · '+a.limitations.join(' · '):''}</p>
+  </section>
+}
+
 function QualitativeValidationActions({
   ticketId,
   status,
@@ -2198,7 +2217,7 @@ function ChatAnalystPortal({
       <section id="minhas-avaliacoes" className="scroll-mt-24">
         <AnalystReviews key={`${analyst.id}:${monthStart}:${monthEnd}`} start={monthStart} end={monthEnd} analystId={analyst.id}
           onAnalyze={(id) => void analyzeQualitativeTicket(id)} loadingTicketId={qualitativeLoadingTicketId}
-          renderAnalysis={(id) => qualitativeByTicket[id] && openQualitativeTicketId === id ? <QualitativeAnalysisCard result={qualitativeByTicket[id]} reanalyzing={qualitativeLoadingTicketId === id} audience="analyst" /> : null} />
+          renderAnalysis={(id,category) => qualitativeByTicket[id] && openQualitativeTicketId === id ? <AnalystTicketFeedback result={qualitativeByTicket[id]} category={category} /> : null} />
       </section>
       <section id="minha-evolucao" className="panel scroll-mt-24">
         <div className="flex flex-wrap items-center justify-between gap-3">
