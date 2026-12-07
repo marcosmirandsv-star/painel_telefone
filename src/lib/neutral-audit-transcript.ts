@@ -38,7 +38,11 @@ export function extractNeutralAuditTranscript(payload: unknown): string {
 }
 
 export function hasMessageEvidence(messages: AuditMessage[], evidence: {author:string;time:string;quote:string}): boolean {
-  return messages.some(m => m.author.toLocaleLowerCase('pt-BR') === evidence.author.trim().toLocaleLowerCase('pt-BR')
-    && (m.time === evidence.time.trim() || /^\d{2}:\d{2}(?::\d{2})?$/.test(evidence.time.trim()) && m.time.split(' ').at(-1)?.startsWith(evidence.time.trim()) === true)
+  const author=evidence.author.trim().toLocaleLowerCase('pt-BR')
+  const time=evidence.time.trim()
+  if(!author||!time||!evidence.quote.trim())return false
+  const matches=messages.filter(m=>m.author.toLocaleLowerCase('pt-BR')===author
+    && (m.time===time || /^\d{2}:\d{2}(?::\d{2})?$/.test(time) && (m.time.split(' ').at(-1)===time || m.time.split(' ').at(-1)?.slice(0,5)===time))
     && m.text.includes(evidence.quote))
+  return matches.length===1
 }
