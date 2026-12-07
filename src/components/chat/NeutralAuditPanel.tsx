@@ -224,17 +224,17 @@ export default function NeutralAuditPanel({
     <button type="button" className="small-button" disabled={loading}
      onClick={()=>setRefresh(value=>value+1)}>{loading?'Consultando...':'Atualizar auditoria'}</button>
    </div>
-   <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-    {[
-     {label:'Tickets nota 3',value:data?.summary.total,desc:'Origem oficial do ClickDesk'},
-     {label:'Pareceres verificados',value:data?reviewed:null,desc:'Com conclusão registrada'},
-     {label:'Aguardando revisão',value:data?.summary.pending,desc:'Sem exclusão autorizada'},
-     {label:'Exclusões comprovadas',value:data?.summary.excluded,desc:'Somente no CSAT ajustado'},
-    ].map(card=><div key={card.label} className="rounded-xl border border-white/10 bg-slate-900/60 p-4">
-     <span className="text-xs text-slate-400">{card.label}</span>
-     <strong className="mt-2 block text-2xl font-bold tabular-nums text-slate-100">{card.value==null?'—':card.value.toLocaleString('pt-BR')}</strong>
-     <span className="mt-1 block text-xs text-slate-500">{card.desc}</span>
-    </div>)}
+   <div className="mt-5 rounded-xl border border-white/10 bg-slate-900/60 p-4">
+    <div className="flex flex-wrap items-baseline justify-between gap-2">
+     <span className="text-sm font-semibold text-slate-200">Progresso da auditoria</span>
+     <strong className="text-xl tabular-nums text-slate-100">{data?reviewed.toLocaleString('pt-BR')+' de '+data.summary.total.toLocaleString('pt-BR'):'—'}</strong>
+    </div>
+    <progress aria-label="Pareceres verificados" className="mt-3 h-2 w-full accent-teal-400" max={data?.summary.total||1} value={reviewed}/>
+    <div className="mt-3 grid grid-cols-2 gap-3 text-sm">
+     <div><strong className="text-lg tabular-nums text-slate-100">{data?.summary.pending??'—'}</strong><p className="text-xs text-slate-400">Aguardando revisão</p></div>
+     <div><strong className="text-lg tabular-nums text-slate-100">{data?.summary.excluded??'—'}</strong><p className="text-xs text-slate-400">Exclusões do CSAT ajustado</p></div>
+    </div>
+    <p className="mt-3 text-xs text-slate-500">Origem oficial: ClickDesk. Parecer verificado não equivale necessariamente a decisão gerencial.</p>
    </div>
    {data&&data.summary.pending>0&&<p role="status"
     className="mt-4 rounded-lg border border-amber-300/20 bg-amber-300/5 p-3 text-sm leading-6 text-amber-100">
