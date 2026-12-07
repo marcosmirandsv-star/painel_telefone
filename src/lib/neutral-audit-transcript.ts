@@ -77,6 +77,10 @@ export function buildStructuredAuditSource(payload:unknown,reference:unknown,tic
  const messages=readStructuredAuditMessages(payload,ticket)
  if(typeof reference!=='string'||parseAuditMessages(reference).length!==messages.length)throw Error('transcript_count_mismatch')
  const evidenceMessages=messages.map(m=>({...m,author:maskAuditText(m.author),text:maskAuditText(m.text)}))
+ return renderAuditMessages(evidenceMessages)
+}
+
+function renderAuditMessages(evidenceMessages:StructuredAuditMessage[]){
  const rendered=evidenceMessages.map(m=>{
   if(/[:\r\n]/.test(m.author)||m.author.length>160)throw Error('transcript_shape_unverified')
   return '['+m.time+'] '+m.author+': '+m.text+'\n[Metadados: id='+m.id+'; tipo='+maskAuditText(m.authorType.replace(/[\r\n]/g,' '))+'; visibilidade='+maskAuditText(m.visibility.replace(/[\r\n]/g,' '))+'; anexos='+m.attachmentCount+']'
@@ -128,4 +132,17 @@ export function compareAuditReference(payload:unknown,reference:unknown,ticket:s
   if(!a||!t||!body)mismatches.push({index:i+1,id:m.id,source_chars:m.text.length,reference_chars:r?.text.length??0,author_match:a,timestamp_match:t,body_match:body,body_match_after_whitespace:ws,body_match_after_presentation:presentation,paragraph_tags:(m.text.match(/<\/?p>/gi)??[]).length,line_break_tags:(m.text.match(/<br\s*\/?>/gi)??[]).length})
  }
  return {structured_messages:source.length,reference_messages:parsed.length,author_matches:authorMatches,timestamp_matches:timeMatches,body_matches:bodyMatches,body_matches_after_whitespace:whitespaceMatches,body_matches_after_presentation:presentationMatches,all_reference_messages_match:parsed.length===source.length&&mismatches.length===0,all_reference_messages_equivalent:parsed.length===source.length&&authorMatches===source.length&&timeMatches===source.length&&presentationMatches===source.length,mismatches}
+}
+
+
+// Use the provider's own plain-text presentation after independent equivalence
+// has been proved. Original IDs, authors, exact timestamps and attachment
+// metadata are retained. No changes to the institutional prompt or validator.
+export function buildVerifiedPlainAuditSource(payload:unknown,reference:unknown,ticket:string){
+ const raw=buildStructuredAuditSource(payload,reference,ticket)
+ const comparison=compareAuditReference(payload,reference,ticket)
+ if(!comparison.all_reference_messages_equivalent)return {...raw,referenceComparison:comparison,rawTranscript:raw.transcript,presentation:'structured' as const}
+ const ref=parseAuditMessages(reference as string)
+ const visible=raw.messages.map((m,i)=>({...m,text:maskAuditText(ref[i].text)}))
+ return {...renderAuditMessages(visible),referenceComparison:comparison,rawTranscript:raw.transcript,presentation:'verified_plain_text' as const}
 }
