@@ -102,22 +102,30 @@ export function reconcileStructuredAuditTranscript(payload:unknown,reference:unk
 
 // Independent /transcript comparison is diagnostic until the provider's
 // presentation differences are understood. No raw messages leave the server.
+// Compare presentation only: recognize plain paragraph and line-break
+// tags from the structured API. Never remove arbitrary tags, attributes,
+// words, digits or punctuation. Keep the original outbound body unchanged.
+function normalizeReferencePresentation(text:string,structured:boolean){
+ const visible=structured?text.replace(/<\/?p>/gi,' ').replace(/<br\s*\/?>/gi,' '):text
+ return visible.replace(/\s+/g,' ').trim()
+}
 export function compareAuditReference(payload:unknown,reference:unknown,ticket:string){
  const source=readStructuredAuditMessages(payload,ticket)
  if(typeof reference!=='string')throw Error('transcript_shape_unverified')
  const parsed=parseAuditMessages(reference)
  const normalize=(s:string)=>s.replace(/\r\n/g,'\n').trim()
  const utcStamp=(m:StructuredAuditMessage)=>{const iso=new Date(m.createdAt).toISOString();return iso.slice(8,10)+'/'+iso.slice(5,7)+'/'+iso.slice(0,4)+' '+iso.slice(11,19)}
- const mismatches:{index:number;id:string;source_chars:number;reference_chars:number;author_match:boolean;timestamp_match:boolean;body_match:boolean;body_match_after_whitespace:boolean}[]=[]
- let bodyMatches=0,authorMatches=0,timeMatches=0,whitespaceMatches=0
+ const mismatches:{index:number;id:string;source_chars:number;reference_chars:number;author_match:boolean;timestamp_match:boolean;body_match:boolean;body_match_after_whitespace:boolean;body_match_after_presentation:boolean;paragraph_tags:number;line_break_tags:number}[]=[]
+ let bodyMatches=0,authorMatches=0,timeMatches=0,whitespaceMatches=0,presentationMatches=0
  for(let i=0;i<source.length;i++){
   const m=source[i],r=parsed[i]
   const a=!!r&&r.author.replace(/ \[nota interna\]$/i,'').trim()===m.author.trim()
   const t=!!r&&[utcStamp(m),utcStamp(m).slice(0,16),m.time,m.time.slice(0,16)].includes(r.time)
   const body=!!r&&normalize(r.text)===normalize(m.text)
   const ws=!!r&&r.text.replace(/\s+/g,' ').trim()===m.text.replace(/\s+/g,' ').trim()
-  if(a)authorMatches++;if(t)timeMatches++;if(body)bodyMatches++;if(ws)whitespaceMatches++
-  if(!a||!t||!body)mismatches.push({index:i+1,id:m.id,source_chars:m.text.length,reference_chars:r?.text.length??0,author_match:a,timestamp_match:t,body_match:body,body_match_after_whitespace:ws})
+  const presentation=!!r&&normalizeReferencePresentation(r.text,false)===normalizeReferencePresentation(m.text,true)
+  if(a)authorMatches++;if(t)timeMatches++;if(body)bodyMatches++;if(ws)whitespaceMatches++;if(presentation)presentationMatches++
+  if(!a||!t||!body)mismatches.push({index:i+1,id:m.id,source_chars:m.text.length,reference_chars:r?.text.length??0,author_match:a,timestamp_match:t,body_match:body,body_match_after_whitespace:ws,body_match_after_presentation:presentation,paragraph_tags:(m.text.match(/<\/?p>/gi)??[]).length,line_break_tags:(m.text.match(/<br\s*\/?>/gi)??[]).length})
  }
- return {structured_messages:source.length,reference_messages:parsed.length,author_matches:authorMatches,timestamp_matches:timeMatches,body_matches:bodyMatches,body_matches_after_whitespace:whitespaceMatches,all_reference_messages_match:parsed.length===source.length&&mismatches.length===0,mismatches}
+ return {structured_messages:source.length,reference_messages:parsed.length,author_matches:authorMatches,timestamp_matches:timeMatches,body_matches:bodyMatches,body_matches_after_whitespace:whitespaceMatches,body_matches_after_presentation:presentationMatches,all_reference_messages_match:parsed.length===source.length&&mismatches.length===0,all_reference_messages_equivalent:parsed.length===source.length&&authorMatches===source.length&&timeMatches===source.length&&presentationMatches===source.length,mismatches}
 }
