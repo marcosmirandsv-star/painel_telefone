@@ -74,6 +74,7 @@ export async function GET(request:Request){return handle(async()=>{
 })}
 
 export async function POST(request:Request){return handle(async()=>{
+ const requestStarted=Date.now()
  const input=await request.json().catch(()=>null)
  if(!input||typeof input!=='object'||Array.isArray(input))throw new ApiError(400,'Solicitação inválida.')
  const {ticket_id,source_hash,reprocess}=input as Record<string,unknown>
@@ -113,7 +114,7 @@ export async function POST(request:Request){return handle(async()=>{
   await phase('analyzing_evidence')
   const response=await requestNeutralAuditModel(
    'https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(model)+':generateContent',
-   key,JSON.stringify({contents:[{role:'user',parts:[{text:auditPrompt({transcript,analyst:c.analyst,ratedAt:c.rating.rated_at})}]}],generationConfig:{responseMimeType:'application/json',maxOutputTokens:7000}})
+   key,JSON.stringify({contents:[{role:'user',parts:[{text:auditPrompt({transcript,analyst:c.analyst,ratedAt:c.rating.rated_at})}]}],generationConfig:{responseMimeType:'application/json',maxOutputTokens:7000}}),fetch,Math.min(Date.now()+120000,requestStarted+220000)
   )
   const payload=await response.json()
   const candidate=payload?.candidates?.[0]
