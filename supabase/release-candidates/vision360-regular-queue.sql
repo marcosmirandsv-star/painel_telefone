@@ -6,7 +6,15 @@ alter table vision360_batch_private.cohort add column automatic_evidence jsonb;
 grant insert(ticket_id,source_hash,analyst_id,team_id,occurred_date,satisfaction_label,rated_at,last_message_id,automatic_evidence) on vision360_batch_private.cohort to service_role;
 create function public.next_vision360_automatic_candidate(p_ticket text default null)
 returns table(ticket_id text,analyst_id uuid,team_id uuid,occurred_date date,satisfaction_label text,analyst_name text,rated_at timestamptz,source_hash text,last_public_message_id text,last_public_at timestamptz,evidence_version text,original_label text)
-language sql stable security invoker set search_path='' as $fn$
+language sql volatile security invoker set search_path='' as $fn$
+ -- Reconcile only expired leases created by this automatic routine, never restart them.
+ with expired as (
+  update public.clickdesk_360_work_queue w set status='failed',error_code='worker_lease_expired',lease_token=null,lease_until=null,updated_at=clock_timestamp()
+  where p_ticket is null and w.status='processing' and w.lease_until<clock_timestamp()
+  and exists(select 1 from vision360_batch_private.cohort c join vision360_batch_private.attempts t using(ticket_id)
+   where c.ticket_id=w.ticket_id and c.automatic_evidence is not null and t.lease_token=w.lease_token and t.status='processing')
+  returning w.ticket_id
+ )
  select q.ticket_id,q.analyst_id,q.team_id,q.occurred_date,q.satisfaction_label,a.name,r.rated_at,r.source_hash,l.last_public_message_id,l.last_public_at,l.evidence_version,r.original_label
  from public.clickdesk_360_work_queue q
  join public.clickdesk_final_ticket_ledger l using(ticket_id)
