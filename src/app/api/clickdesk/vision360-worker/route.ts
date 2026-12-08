@@ -193,7 +193,11 @@ export async function POST(request:Request){
    const target=EXACT_PILOT[id]
    if(target){
     const w=record(candidate.data)
-    if(w.status!=='pending'||w.attempts!==0||w.lease_token!==null)return null
+    const retry503=id==='1097741'&&w.status==='failed'&&w.attempts===1&&w.error_code==='provider_http_503'&&w.lease_token===null
+    if(retry503){
+     const retry=await admin.from('vision360_auto_six_requests').select('retry_status').eq('ticket_id',id).eq('status','stopped').maybeSingle()
+     if(retry.error||retry.data?.retry_status!=='running')return null
+    }else if(w.status!=='pending'||w.attempts!==0||w.lease_token!==null)return null
     const [ledger,rating]=await Promise.all([admin.from('clickdesk_final_ticket_ledger').select('last_public_message_id,last_public_at,evidence_version').eq('ticket_id',id).single(),admin.from('clickdesk_event_ratings').select('source_hash,original_label,sentiment').eq('ticket_id',id).single()])
     const l=record(ledger.data),r=record(rating.data)
     if(ledger.error||rating.error||r.source_hash!==SCOPE[id].hash||typeof l.evidence_version!=='string'||typeof l.last_public_at!=='string'||typeof r.original_label!=='string'||typeof r.sentiment!=='string')return null
