@@ -2,6 +2,8 @@
 -- No backfill, provider call or queue mutation is performed by this migration.
 begin;
 alter table vision360_batch_private.cohort add column automatic_evidence jsonb;
+-- Only the existing server role may insert a newly verified cohort member; no client grant, update or delete.
+grant insert(ticket_id,source_hash,analyst_id,team_id,occurred_date,satisfaction_label,rated_at,last_message_id,automatic_evidence) on vision360_batch_private.cohort to service_role;
 create function public.next_vision360_automatic_candidate(p_ticket text default null)
 returns table(ticket_id text,analyst_id uuid,team_id uuid,occurred_date date,satisfaction_label text,analyst_name text,rated_at timestamptz,source_hash text,last_public_message_id text,last_public_at timestamptz,evidence_version text,original_label text)
 language sql stable security invoker set search_path='' as $fn$
