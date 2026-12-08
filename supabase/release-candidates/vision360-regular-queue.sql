@@ -32,7 +32,7 @@ language sql volatile security invoker set search_path='' as $fn$
  and not exists(select 1 from public.clickdesk_final_ticket_pending p where p.ticket_id=q.ticket_id)
  and not exists(select 1 from public.clickdesk_qualitative_analyses x where x.clickdesk_ticket_id=q.ticket_id)
  and not exists(select 1 from vision360_batch_private.cohort c where c.ticket_id=q.ticket_id)
- and exists(select 1 from public.clickdesk_official_period_votes v where v.ticket_id=q.ticket_id and v.analyst_id=q.analyst_id and v.team_id=q.team_id and v.rated_at=r.rated_at and v.source_hash=r.source_hash and v.original_label=r.original_label)
+ and exists(select 1 from public.clickdesk_official_period_votes v where v.ticket_id=q.ticket_id and v.analyst_id=q.analyst_id and v.team_id=q.team_id and v.rated_at=r.rated_at and v.occurred_date=q.occurred_date and v.sentiment=q.satisfaction_label and v.source_hash=r.source_hash and v.original_label=r.original_label)
  and exists(select 1 from vision360_batch_private.control c where c.singleton and c.enabled
   and (select count(*) from vision360_batch_private.attempts t where t.started_day=(now() at time zone 'America/Sao_Paulo')::date)<least(c.daily_cap,20))
  and not exists(select 1 from public.clickdesk_360_work_queue w where w.status='processing')
@@ -118,19 +118,21 @@ begin
    and c.source_hash=p_rating_hash and c.analyst_id=w.analyst_id and c.team_id=w.team_id
    and c.occurred_date=w.occurred_date and c.satisfaction_label=w.satisfaction_label
    and r.source_hash=c.source_hash and r.analyst_id=c.analyst_id and r.team_id=c.team_id
-   and r.rated_at=c.rated_at and r.original_label=automatic->>'original_label'
+   and r.rated_at=c.rated_at and r.occurred_date=c.occurred_date and r.original_label=automatic->>'original_label'
    and r.sentiment=w.satisfaction_label
    and l.last_public_message_id=c.last_message_id and not l.rating_timestamp_warning
    and l.last_public_at=(automatic->>'last_public_at')::timestamptz
    and l.evidence_version=automatic->>'ledger_version'
    and exists(select 1 from public.clickdesk_official_period_votes v where v.ticket_id=c.ticket_id
-    and v.analyst_id=c.analyst_id and v.team_id=c.team_id and v.rated_at=c.rated_at and v.source_hash=c.source_hash and v.original_label=r.original_label))
+    and v.analyst_id=c.analyst_id and v.team_id=c.team_id and v.rated_at=c.rated_at and v.occurred_date=c.occurred_date and v.sentiment=c.satisfaction_label and v.source_hash=c.source_hash and v.original_label=r.original_label))
   or p_analysis->'_source_coverage'->>'rating_hash' is distinct from p_rating_hash
   or p_analysis->'_source_coverage'->>'version' is distinct from automatic->>'source_version'
   or p_analysis->'_source_coverage'->>'exact_rating_at' is distinct from automatic->>'exact_rated_at'
   or p_analysis->'_source_coverage'->>'exact_closed_at' is distinct from automatic->>'closed_at'
   or p_analysis->'_source_coverage'->>'mode' is distinct from 'snapshot_verified'
   or p_analysis->'_source_coverage'->'text_only' is distinct from 'true'::jsonb
+  or p_analysis->'_source_coverage'->'partial' is distinct from 'true'::jsonb
+  or p_analysis->'_source_coverage'->'exhaustive' is distinct from 'false'::jsonb
   or p_analysis->'_two_independent_readings' is distinct from 'true'::jsonb
   or p_analysis->'primary_cause'->>'category' is distinct from 'unclear'
   or p_analysis->'primary_cause'->>'confidence' is distinct from 'low'
