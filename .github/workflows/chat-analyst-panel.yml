@@ -1,7 +1,7 @@
 name: Chat analyst panel regression
 on:
   push:
-    branches: [fix/chat-analyst-panel-simplification, fix/chat-analyst-ticket-feedback]
+    branches: [fix/chat-analyst-panel-simplification, fix/chat-analyst-ticket-feedback, fix/vision360-transient-provider-retry]
 permissions:
   contents: read
 jobs:
@@ -18,6 +18,10 @@ jobs:
       - name: Install locked dependencies
         run: npm ci --ignore-scripts
       - name: Validate individual access and original reviews
+        if: github.ref_name != 'fix/vision360-transient-provider-retry'
         run: node --experimental-transform-types --test tests/chat-production-reviews.test.mts tests/chat-user-access.test.mts tests/chat-analyst-neutral-feedback.test.mts
+      - name: Validate explicit retry and existing Visão 360 evidence protections
+        if: github.ref_name == 'fix/vision360-transient-provider-retry'
+        run: node --experimental-transform-types --test tests/vision360-provider-503-retry.test.mts tests/vision360-activation.test.mts tests/vision360-model-fallback.test.mts
       - name: Typecheck
         run: npx --no-install tsc --noEmit
