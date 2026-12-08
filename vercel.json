@@ -5,6 +5,30 @@
       "schedule": "0 9 * * *"
     },
     {
+      "path": "/api/clickdesk/vision360-auto/1",
+      "schedule": "0 19 * * *"
+    },
+    {
+      "path": "/api/clickdesk/vision360-auto/2",
+      "schedule": "0 20 * * *"
+    },
+    {
+      "path": "/api/clickdesk/vision360-auto/3",
+      "schedule": "0 21 * * *"
+    },
+    {
+      "path": "/api/clickdesk/vision360-auto/4",
+      "schedule": "0 22 * * *"
+    },
+    {
+      "path": "/api/clickdesk/vision360-auto/5",
+      "schedule": "0 23 * * *"
+    },
+    {
+      "path": "/api/clickdesk/vision360-auto/6",
+      "schedule": "0 0 * * *"
+    },
+    {
       "path": "/api/clickdesk/vision360-same-second-recovery",
       "schedule": "0 21 * * *"
     },
@@ -31,10 +55,6 @@
     {
       "path": "/api/clickdesk/vision360-auto/12",
       "schedule": "50 22 * * *"
-    },
-    {
-      "path": "/api/clickdesk/vision360-worker",
-      "schedule": "0 0,19-23 * * *"
     }
   ]
 }
