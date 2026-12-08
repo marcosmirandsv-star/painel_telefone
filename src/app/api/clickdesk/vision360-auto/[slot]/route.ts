@@ -14,13 +14,13 @@ async function master(request:Request){
  if(ctx.role!=='master')throw new ApiError(403,'Acesso exclusivo do perfil Master.')
  return ctx
 }
-async function executeSlot(id:typeof IDS[number]){
+async function executeSlot(id:typeof IDS[number],retryBy?:string){
  if(!production())return json({error:'production_only'},403)
  if(Date.now()>=Date.parse('2026-12-10T00:00:00Z'))return json({status:'expired'})
  const secret=process.env.CRON_SECRET
  if(!secret)return json({error:'configuration_unavailable'},503)
  const admin=adminClient()
- const admitted=await admin.rpc('admit_vision360_auto_six_20261202',{p_ticket:id})
+ const admitted=retryBy?await admin.rpc('admit_vision360_provider_503_retry',{p_ticket:id,p_requested_by:retryBy}):await admin.rpc('admit_vision360_auto_six_20261202',{p_ticket:id})
  if(admitted.error)return json({error:'admission_unavailable'},503)
  if(admitted.data!==true)return json({ticket_id:id,status:'not_admitted'})
  let status:'done'|'stopped'='stopped',http:number|null=null
@@ -30,7 +30,7 @@ async function executeSlot(id:typeof IDS[number]){
   const outcome=await admin.rpc('vision360_auto_result_20261202',{p_ticket:id})
   if(result.ok&&!outcome.error&&(outcome.data==='convergent_review'||outcome.data==='inconclusive_review'))status='done'
  }catch{/* Stop on any uncertain outcome. No automatic retry. */}
- const settled=await admin.from('vision360_auto_six_requests').update({status,worker_http_status:http,finished_at:new Date().toISOString()}).eq('ticket_id',id).eq('status','running').select('ticket_id').single()
+ const settled=retryBy?await admin.from('vision360_auto_six_requests').update({retry_status:status,retry_http_status:http,retry_finished_at:new Date().toISOString()}).eq('ticket_id',id).eq('retry_status','running').select('ticket_id').single():await admin.from('vision360_auto_six_requests').update({status,worker_http_status:http,finished_at:new Date().toISOString()}).eq('ticket_id',id).eq('status','running').select('ticket_id').single()
  if(settled.error||!settled.data)return json({ticket_id:id,status:'unconfirmed'},503)
  const outcome=await admin.rpc('vision360_auto_result_20261202',{p_ticket:id})
  return json({ticket_id:id,status,worker_http_status:http,outcome:outcome.error?'technical_stop':outcome.data},status==='done'?200:503)
@@ -97,7 +97,7 @@ export async function GET(request:Request,{params}:{params:Promise<{slot:string}
   const {admin}=await master(request)
   const [q,a,o]=await Promise.all([
    admin.from('clickdesk_360_work_queue').select('ticket_id,status,attempts,error_code,completed_at').eq('ticket_id',id).single(),
-   admin.from('vision360_auto_six_requests').select('ticket_id,status,worker_http_status').eq('ticket_id',id).maybeSingle(),
+   admin.from('vision360_auto_six_requests').select('ticket_id,status,worker_http_status,retry_status,retry_http_status').eq('ticket_id',id).maybeSingle(),
    admin.rpc('vision360_auto_result_20261202',{p_ticket:id})
   ])
   if(q.error||a.error||o.error||!q.data)throw new ApiError(503,'Estado indisponível.')
@@ -107,7 +107,7 @@ export async function GET(request:Request,{params}:{params:Promise<{slot:string}
 // Explicit Master continuation; no other tickets or retries can be admitted.
 export async function POST(request:Request,{params}:{params:Promise<{slot:string}>}){
  return handle(async()=>{
-  await master(request)
+  const {userId}=await master(request)
   const {slot}=await params
   if(!/^[3-6]$/.test(slot))throw new ApiError(400,'Fora da retomada.')
   const id=IDS[Number(slot)-1]
@@ -116,7 +116,9 @@ export async function POST(request:Request,{params}:{params:Promise<{slot:string
   if(raw.length>256)throw new ApiError(400,'Solicitação inválida.')
   let body:unknown
   try{body=JSON.parse(raw)}catch{throw new ApiError(400,'Solicitação inválida.')}
-  if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).length!==1||(body as {ticket_id?:unknown}).ticket_id!==id)throw new ApiError(400,'Informe o ticket exato da etapa.')
-  return executeSlot(id)
+  if(!body||typeof body!=='object'||Array.isArray(body)||(body as {ticket_id?:unknown}).ticket_id!==id)throw new ApiError(400,'Informe o ticket exato da etapa.')
+  const retry=Object.keys(body).length===2&&id==='1097741'&&(body as {action?:unknown}).action==='retry_provider_503'
+  if(Object.keys(body).length!==1&&!retry)throw new ApiError(400,'Ação não autorizada para esta etapa.')
+  return executeSlot(id,retry?userId:undefined)
  })
 }
