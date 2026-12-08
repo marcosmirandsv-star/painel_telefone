@@ -1,6 +1,6 @@
 import {adminClient,authorizeManager,ApiError,handle} from '@/lib/integration-server'
 import {isCxCron} from '@/lib/cx360-diagnostics-server'
-import {POST as executeWorker} from '../../vision360-worker/route'
+import {POST as executeWorker, GET as executeRegular} from '../../vision360-worker/route'
 export const runtime='nodejs'
 export const dynamic='force-dynamic'
 export const maxDuration=300
@@ -92,7 +92,14 @@ export async function GET(request:Request,{params}:{params:Promise<{slot:string}
  }
  if(!/^[1-6]$/.test(slot))return json({error:'scope_invalid'},400)
  const id=IDS[Number(slot)-1]
- if(isCxCron(request))return executeSlot(id)
+ if(isCxCron(request)){
+  if(!production())return json({error:'production_only'},403)
+  const admin=adminClient()
+  const completed=await Promise.all(IDS.map(ticket=>admin.rpc('vision360_auto_completed_20261202',{p_ticket:ticket})))
+  if(completed.some(row=>row.error))return json({error:'dispatch_state_unavailable'},503)
+  if(completed.every(row=>row.data===true))return executeRegular(request)
+  return executeSlot(id)
+ }
  return handle(async()=>{
   const {admin}=await master(request)
   const [q,a,o]=await Promise.all([
