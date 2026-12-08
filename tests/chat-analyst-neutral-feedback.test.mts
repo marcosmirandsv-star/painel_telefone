@@ -7,7 +7,7 @@ import ts from 'typescript'
 const source=readFileSync(new URL('../src/app/api/clickdesk/my-neutral-feedback/route.ts',import.meta.url),'utf8')
 const compiled=ts.transpileModule(source.replace(/^import[^\r\n]*\r?\n/gm,'').replace(/export /g,''),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}}).outputText
 const own='analyst-1',hash='a'.repeat(64),ticket='1141414'
-function harness({management=false,foreign=false,stale=false,decision=true,verified=true,report=true}={}){
+function harness({management=false,foreign=false,stale=false,decision=true,verified=true,report=true,excluded=true,decisionKind='exclude_system'}={}){
  let privileged=0, writes=0
  const queries:Array<{table:string;filters:Record<string,unknown>}>= []
  const make=(table:string)=>{
@@ -20,9 +20,9 @@ function harness({management=false,foreign=false,stale=false,decision=true,verif
     const identity={ticket_id:ticket,analyst_id:own,source_hash:hash,original_label:'Neutro'}
     const data=table==='clickdesk_official_period_votes'?(foreign?{...identity,analyst_id:'other'}:identity):
       table==='clickdesk_event_ratings'?(stale?{...identity,source_hash:'b'.repeat(64)}:identity):
-      table==='clickdesk_neutral_management_decisions'?(decision?{created_at:'2026-12-07T19:00:00Z'}:null):
-      table==='clickdesk_neutral_reviews'?{...identity,status:verified?'verified':'pending',exclusion_eligible:true}:
-      table==='clickdesk_neutral_audit_reports'?(report?{finished_at:'2026-12-07T18:00:00Z',report:{competencies:'Clareza observada',actions:[{owner:'analista',action:'Acolher a dificuldade'},{owner:'gestão',action:'Informação interna'}],manager_reason:'confidencial',responsibilities:{manager:'interno'}}}:null):null
+      table==='clickdesk_neutral_management_decisions'?(decision?{created_at:'2026-12-07T19:00:00Z',decision:decisionKind,reason:'Justificativa real da gestão'}:null):
+      table==='clickdesk_neutral_reviews'?{...identity,status:verified?'verified':'pending',exclusion_eligible:excluded}:
+      table==='clickdesk_neutral_audit_reports'?(report?{finished_at:'2026-12-07T18:00:00Z',report:{context:'Contexto do ticket',classification:{primary_cause:'Sistema'},final_opinion:'Conclusão preservada',evidence:[{quote:'Trecho literal',interpretation:'Leitura'}],competencies:'Clareza observada',actions:[{owner:'analista',action:'Acolher a dificuldade'},{owner:'gestão',action:'Informação interna'}],manager_reason:'confidencial',responsibilities:{manager:'interno',analyst:'Sem contribuição relevante'}}}:null):null
     return {data,error:null}
    }
   };return chain
@@ -38,7 +38,7 @@ function harness({management=false,foreign=false,stale=false,decision=true,verif
 test('only individual current owner can see the limited saved feedback projection',async()=>{
  const h=harness(),r=await h.run()
  assert.equal(r.status,200)
- assert.deepEqual(await r.json(),{available:true,competencies:'Clareza observada',actions:['Acolher a dificuldade'],excluded:true})
+ assert.deepEqual(await r.json(),{available:true,analysis:{context:'Contexto do ticket',primary_cause:'Sistema',analyst_responsibility:'Sem contribuição relevante',competencies:'Clareza observada',actions:['Acolher a dificuldade'],evidence:[{quote:'Trecho literal',interpretation:'Leitura'}],final_opinion:'Conclusão preservada'},management:{decision:'exclude_system',reason:'Justificativa real da gestão',decided_at:'2026-12-07T19:00:00Z'},excluded:true})
  assert.equal(h.stats().writes,0)
  const queries=h.stats().queries
  assert.equal(queries[0].filters.analyst_id,own)
@@ -52,8 +52,13 @@ test('reject foreign owner, management, and arbitrary extra parameters before pr
  }
  const h=harness();assert.equal((await h.run('&analyst_id=other')).status,400);assert.equal(h.stats().privileged,0)
 })
-test('do not share stale, undecided, unverified or missing reports',async()=>{
- for(const options of [{stale:true},{decision:false},{verified:false},{report:false}]){
+test('do not share stale, undecided, unverified or inconsistent decisions',async()=>{
+ for(const options of [{stale:true},{decision:false},{verified:false},{excluded:false}]){
   const h=harness(options),r=await h.run();assert.equal(r.status,200);assert.deepEqual(await r.json(),{available:false});assert.equal(h.stats().writes,0)
  }
+})
+
+test('manual decision remains visible without inventing a report; retained decision remains distinct',async()=>{
+ const manual=await harness({report:false}).run();assert.deepEqual(await manual.json(),{available:true,analysis:null,management:{decision:'exclude_system',reason:'Justificativa real da gestão',decided_at:'2026-12-07T19:00:00Z'},excluded:true})
+ const retained=await harness({decisionKind:'retain',excluded:false}).run();const data=await retained.json();assert.equal(data.available,true);assert.equal(data.excluded,false);assert.equal(data.management.decision,'retain')
 })
