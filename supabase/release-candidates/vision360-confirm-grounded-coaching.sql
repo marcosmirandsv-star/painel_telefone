@@ -53,7 +53,7 @@ select coalesce((
    and a.analysis->'dimension_confidence'->>'human_influence'='low'
    and case when jsonb_typeof(a.analysis->'development_evidence')='array'
     then jsonb_array_length(a.analysis->'development_evidence') between 1 and 6 else false end
-   and a.analysis->'development_evidence' <@ a.analysis->'evidence_refs'
+   and (a.analysis->'development_evidence') <@ (a.analysis->'evidence_refs')
    and a.analysis->'development_evidence'=a.analysis->'_independent_readings'->0->'development_evidence'
    and a.analysis->'development_evidence'=a.analysis->'_independent_readings'->1->'development_evidence'
    and a.analysis->'analyst_takeaway'->>'kind'=a.analysis->'_independent_readings'->0->'analyst_takeaway'->>'kind'
