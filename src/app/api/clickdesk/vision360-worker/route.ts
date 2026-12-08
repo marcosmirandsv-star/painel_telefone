@@ -246,9 +246,9 @@ async function execute(id:string,spec:Spec,automatic?:AutomaticCandidate){
     try{raw=record(await get('/tickets/'+id))}catch(error){if(!automatic)throw error;await defer('automatic_source_unavailable');return null}
     const detail=record(raw.ticket??raw.data??raw)
     if(typeof detail.updated_at!=='string'){await defer('automatic_preflight_gap');return null}
-    const rating=record(detail.satisfaction)
+    const sourceRating=record(detail.satisfaction)
     const iso=(v:unknown)=>typeof v==='string'&&Number.isFinite(Date.parse(v))?new Date(v).toISOString():null
-    const cutoff=automatic?iso(rating.rated_at):target?.cutoff,closedAt=automatic?iso(detail.closed_at):target?.closedAt
+    const cutoff=automatic?iso(sourceRating.rated_at):target?.cutoff,closedAt=automatic?iso(detail.closed_at):target?.closedAt
     if(!cutoff||!closedAt){await defer('automatic_preflight_gap');return null}
     verifiedExact={cutoff,closedAt,sourceVersion:detail.updated_at,lastMessageId:String(l.last_public_message_id),lastMessageAt:new Date(String(l.last_public_at)).toISOString(),ratingHash:spec.hash,originalLabel:r.original_label,sentiment:r.sentiment}
     verifiedLedgerVersion=l.evidence_version
