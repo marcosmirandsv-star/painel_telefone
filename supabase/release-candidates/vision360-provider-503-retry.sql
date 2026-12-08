@@ -10,11 +10,11 @@ alter table public.vision360_auto_six_requests
  add column retry_http_status integer,
  add constraint vision360_provider_503_retry_state check (
    (retry_status is null and retry_requested_at is null and retry_requested_by is null and retry_finished_at is null and retry_http_status is null)
-   or (ticket_id='1097741' and status='stopped' and retry_status in ('running','done','stopped')
+   or (ticket_id='1097741' and status='stopped' and retry_status is not null and retry_status in ('running','done','stopped')
     and retry_requested_at is not null and retry_requested_by is not null
     and ((retry_status='running' and retry_finished_at is null and retry_http_status is null) or (retry_status in ('done','stopped') and retry_finished_at is not null))
     and (retry_http_status is null or retry_http_status between 100 and 599)
-    and (retry_status<>'done' or retry_http_status=200))
+    and (retry_status<>'done' or (retry_http_status is not null and retry_http_status=200)))
  );
 create function public.admit_vision360_provider_503_retry(p_ticket text,p_requested_by uuid)
 returns boolean language plpgsql security invoker set search_path='' as $fn$
