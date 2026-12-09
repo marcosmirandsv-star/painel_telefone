@@ -250,7 +250,7 @@ export async function runActivation(options:{ids:readonly string[];allowlist:rea
    if(String(latest.updated_at??'')!==evidence.coverage.version||!(await options.store.context(work)).ledgerMatches)throw Error('source_changed')
    if(context.exact){
     const latestEvidence=await readEvidence(id,await options.store.context(work),get,options.textOnly===true)
-    if(latestEvidence.gaps.length||latestEvidence.prepared.cutoff!==evidence.prepared.cutoff||JSON.stringify(latestEvidence.prepared.messages)!==transcript||latestEvidence.coverage.version!==evidence.coverage.version)throw Error('source_changed')
+    if(latestEvidence.gaps.length||latestEvidence.prepared.cutoff!==evidence.prepared.cutoff||JSON.stringify(latestEvidence.prepared.messages)!==transcript||latestEvidence.coverage.version!==evidence.coverage.version||latestEvidence.coverage.exact_closure_event_at!==evidence.coverage.exact_closure_event_at)throw Error('source_changed')
    }
    const hash=createHash('sha256').update(transcript).digest('hex')
    if(!await options.store.finish(work,{...analysis,_source_coverage:evidence.coverage,_model_attempts:selected.attempts},selected.model,hash,transcript.length))throw Error('result_not_saved')
