@@ -5,6 +5,8 @@ import { ApiError, authorizeClickDeskSessionClient, handle, json } from '@/lib/c
 import { productionReadAdmin, readTicketHistory } from '@/lib/clickdesk-final-owner-server'
 import { finalHumanTicket, object, text, type FinalTicket, type Person } from '@/lib/clickdesk-final-owner'
 
+import { proveExactRating } from '@/lib/vision360-activation/exact-time.mjs'
+
 export const runtime = 'nodejs'
 export const maxDuration = 300
 
@@ -85,6 +87,58 @@ async function evaluateBatch(
   return results
 }
 
+type RatedCandidate={ticket_id:string;analyst_id:string;team_id:string;occurred_date:string;rated_at:string;sentiment:'positive'|'negative';original_label:string;source_hash:string}
+
+async function currentRatedBatch(limit:number) {
+  const admin=productionReadAdmin()
+  const key=process.env.CLICKDESK_API_KEY?.trim(), account=process.env.CLICKDESK_ACCOUNT_ID?.trim()
+  if(!key||!account)throw new ApiError(503,'Fonte ClickDesk indisponível.')
+  const lease=await admin.rpc('claim_clickdesk_reconciliation_cycle')
+  if(lease.error)throw new ApiError(503,'Controle de conciliação indisponível.')
+  if(!lease.data)return json({status:'busy'})
+  const deadline=Date.now()+150000
+  let examined=0,confirmed=0,deferred=0,stop:string|null=null
+  try {
+    const candidates=await admin.rpc('current_rated_reconcile_candidates',{p_limit:limit})
+    const roster=await admin.from('chat_analysts').select('id,name,team_id,active')
+    if(candidates.error||!Array.isArray(candidates.data)||candidates.data.length>limit||roster.error)throw new ApiError(503,'Candidatos ou cadastro indisponíveis.')
+    const people:Person[]=(roster.data??[]).filter(p=>p.active===true).map(p=>({id:p.id,name:p.name,team_id:p.team_id}))
+    const get=(path:string)=>safeGet(path,key,account,deadline)
+    for(const c of candidates.data as RatedCandidate[]){
+      if(Date.now()+20000>=deadline){stop='deadline';break}
+      if(!/^\d{1,20}$/.test(c.ticket_id)||!(/^[a-f0-9]{64}$/).test(c.source_hash)||!['positive','negative'].includes(c.sentiment))throw new ApiError(503,'Candidato oficial inválido.')
+      examined++
+      let row:FinalTicket|undefined, proof:ReturnType<typeof proveExactRating>|undefined
+      try {
+        const history=await readTicketHistory(c.ticket_id,get)
+        row=finalHumanTicket(c.ticket_id,history.messages,history.events,history.ticket,people,history.complete)
+        if(row.confirmed&&row.analyst_id===c.analyst_id&&row.team_id===c.team_id&&row.occurred_date===c.occurred_date&&row.satisfaction_label===c.sentiment&&!row.rating_timestamp_warning&&row.message_id&&row.occurred_at&&row.analyst_name){
+          const raw=object(await get('/tickets/'+encodeURIComponent(c.ticket_id)))
+          const last=object(raw.ticket||raw.data||raw)
+          // Both details and independently fetched history must agree on the complete message IDs.
+          const ids=(messages:unknown)=>Array.isArray(messages)?messages.map(m=>text(object(m).id)).sort():[]
+          const sourceIds=ids(history.messages)
+          const verified=history.complete&&sourceIds.length>0&&sourceIds.every(Boolean)&&new Set(sourceIds).size===sourceIds.length&&JSON.stringify(ids(history.ticket.messages))===JSON.stringify(sourceIds)&&JSON.stringify(ids(last.messages))===JSON.stringify(sourceIds)
+          proof=proveExactRating({ticketId:c.ticket_id,first:history.ticket,last,messages:history.messages,events:history.events,snapshotsVerified:verified,
+            context:{analystName:row.analyst_name,ratedAt:new Date(c.rated_at).toISOString(),originalLabel:c.original_label,sentiment:c.sentiment,lastMessageId:row.message_id,lastMessageAt:row.occurred_at,ratingHash:c.source_hash,ledgerMatches:true}})
+        }
+      } catch(error){
+        stop=error instanceof Error&&/^clickdesk_http_\d+$/.test(error.message)?error.message:'source_unavailable'
+        break
+      }
+      const payload=proof?.ok&&row?{...row,source_version:'official-rating:'+c.source_hash+':'+proof.sourceVersion,exact_rated_at:proof.cutoff,exact_closed_at:proof.closedAt}:{confirmed:false,reason:'rated_attribution_unverified'}
+      const saved=await admin.rpc('save_current_rated_reconcile',{p_ticket:c.ticket_id,p_rating_hash:c.source_hash,p_row:payload})
+      if(saved.error){stop='persistence_unavailable';break}
+      if(saved.data===true&&proof?.ok)confirmed++
+      else if(saved.data===true)deferred++
+      else {stop='candidate_changed';break}
+    }
+    return json({status:stop?'stopped':'done',source:'official_rated_reconcile',examined,confirmed,deferred,stop,csat_changed:false})
+  } finally {
+    await admin.from('clickdesk_reconciliation_cycle').update({lease_token:null,lease_until:null}).eq('singleton',true).eq('lease_token',lease.data)
+  }
+}
+
 async function officialPOST(request: Request) {
   const traceId=randomUUID(), started=Date.now()
   let stage='authorization'
@@ -97,6 +151,11 @@ async function officialPOST(request: Request) {
     try { const input:unknown=await request.json(); body=input && typeof input==='object' && !Array.isArray(input)
       ? input as Record<string,unknown> : {} }
     catch { throw new ApiError(400,'Envie JSON de reconciliação.') }
+    if(body.rated_only===true){
+      if(!internal||process.env.VERCEL_ENV!=='production'||process.env.VERCEL_GIT_COMMIT_REF!=='main'||process.env.NEXT_PUBLIC_SUPABASE_URL!=='https://qmetbydkepfdgfqkdkai.supabase.co')throw new ApiError(403,'Conciliação automática restrita à produção.')
+      if(Object.keys(body).some(key=>!['rated_only','limit','dry_run'].includes(key))||body.dry_run!==false||!Number.isInteger(body.limit)||Number(body.limit)<1||Number(body.limit)>MAX_BATCH)throw new ApiError(400,'Escopo de conciliação inválido.')
+      return currentRatedBatch(Number(body.limit))
+    }
     if (Object.keys(body).some(key=>!['cursor','limit','dry_run','period'].includes(key))) {
       throw new ApiError(400,'Parâmetro de reconciliação inválido.')
     }
