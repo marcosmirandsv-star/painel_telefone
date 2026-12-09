@@ -1,4 +1,4 @@
-alter table public.clickdesk_360_work_queue add column if not exists analyst_requested_at timestamptz;
+alter table public.clickdesk_360_work_queue add column if not exists analyst_requested_at timestamptz, add column if not exists analyst_requested_hash text;
 -- Preserve every admission guard and the daily cap. Only eligible pending work can be prioritized.
 CREATE OR REPLACE FUNCTION public.next_vision360_automatic_candidate(p_ticket text DEFAULT NULL::text)
  RETURNS TABLE(ticket_id text, analyst_id uuid, team_id uuid, occurred_date date, satisfaction_label text, analyst_name text, rated_at timestamp with time zone, source_hash text, last_public_message_id text, last_public_at timestamp with time zone, evidence_version text, original_label text)
@@ -37,7 +37,7 @@ AS $function$
  and not exists(select 1 from vision360_batch_private.attempts t where t.status='processing')
  and not exists(select 1 from (select count(*) filter(where t.status='failed') failures,count(*) filter(where t.status in ('done','failed')) settled
  from vision360_batch_private.attempts t where not exists(select 1 from vision360_batch_private.dispositions d where d.lease_token=t.lease_token and d.classification='terminal_inconclusive_no_ai')) f where f.failures*10>f.settled*3)
- order by (q.analyst_requested_at is not null) desc,q.analyst_requested_at asc nulls last,(q.satisfaction_label='negative') desc,q.next_attempt_at,q.occurred_date desc,q.ticket_id
+ order by (q.analyst_requested_at is not null and q.analyst_requested_hash=r.source_hash) desc,case when q.analyst_requested_hash=r.source_hash then q.analyst_requested_at end asc nulls last,(q.satisfaction_label='negative') desc,q.next_attempt_at,q.occurred_date desc,q.ticket_id
  limit 1;
 $function$
 ;
@@ -61,7 +61,7 @@ begin
  or exists(select 1 from public.clickdesk_final_ticket_pending p where p.ticket_id=p_ticket)
  or exists(select 1 from public.clickdesk_qualitative_analyses k where k.clickdesk_ticket_id=p_ticket)
  or exists(select 1 from vision360_batch_private.cohort c where c.ticket_id=p_ticket) then return 'awaiting_evidence';end if;
- update public.clickdesk_360_work_queue set analyst_requested_at=coalesce(analyst_requested_at,clock_timestamp()) where ticket_id=p_ticket and analyst_id=p_analyst;
+ update public.clickdesk_360_work_queue set analyst_requested_at=case when analyst_requested_hash=p_hash then coalesce(analyst_requested_at,clock_timestamp()) else clock_timestamp() end,analyst_requested_hash=p_hash where ticket_id=p_ticket and analyst_id=p_analyst;
  return 'prioritized';
 end $$;
 revoke all on function public.prioritize_own_vision360_ticket(text,uuid,date,date,text) from public,anon,authenticated;
