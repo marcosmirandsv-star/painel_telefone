@@ -3,6 +3,7 @@ import {ApiError, authorizeClickDeskSessionClient, handle, json} from '@/lib/cha
 import {getServerSupabaseConfig} from '@/lib/runtime-environment'
 import {conversationFromDetail,conversationFromTranscript} from '@/lib/analyst-conversation'
 import {readFinalLedger} from '@/lib/clickdesk-ledger-server'
+import {productionReadAdmin} from '@/lib/clickdesk-final-owner-server'
 import {qualitativeDisplayStatus} from '@/lib/qualitative-display'
 
 export const runtime = 'nodejs'
@@ -91,3 +92,23 @@ async function officialGET(request:Request) {return handle(async()=>{
 
 export async function GET(request:Request){if(!isChatProductionEnabled())return Response.json({erro:'Chat oficial ainda não habilitado.'},{status:404});return officialGET(request)}
 
+
+// Opening a ticket may prioritize an existing pending job; it cannot invoke a model or create work.
+export async function POST(request:Request){return handle(async()=>{
+ if(!isChatProductionEnabled())throw new ApiError(404,'Chat oficial ainda não habilitado.')
+ const config=getServerSupabaseConfig()
+ if(config.environment!=='producao'||config.url!=='https://qmetbydkepfdgfqkdkai.supabase.co'||process.env.VERCEL_ENV!=='production')throw new ApiError(403,'Disponível apenas em produção.')
+ const access=await authorizeClickDeskSessionClient(request)
+ if(access.isManagement||!access.chatAnalystId)throw new ApiError(403,'Solicitação exclusiva do acesso individual.')
+ const body=await request.json().catch(()=>null)
+ if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).length!==3||Object.keys(body).some(k=>!['start','end','ticket_id'].includes(k)))throw new ApiError(400,'Solicitação inválida.')
+ const {start,end,ticket_id}=body
+ if(typeof start!=='string'||typeof end!=='string'||typeof ticket_id!=='string'||!validDate(start)||!validDate(end)||end<start||Date.parse(end)-Date.parse(start)>31*86400000||!/^\d{1,20}$/.test(ticket_id))throw new ApiError(400,'Solicitação inválida.')
+ const vote=await access.admin.from('clickdesk_official_period_votes').select('ticket_id,analyst_id,source_hash,original_label').eq('period_start',start).eq('period_end',end).eq('ticket_id',ticket_id).eq('analyst_id',access.chatAnalystId).maybeSingle()
+ if(vote.error)throw new ApiError(503,'Avaliação indisponível.')
+ if(!vote.data||vote.data.ticket_id!==ticket_id||vote.data.analyst_id!==access.chatAnalystId||!['Bom','Ótimo','Ruim','Péssimo'].includes(vote.data.original_label)||!/^[a-f0-9]{64}$/.test(vote.data.source_hash))throw new ApiError(404,'Avaliação não encontrada.')
+ // The privileged RPC revalidates the current official vote, ownership and work state.
+ const result=await productionReadAdmin().rpc('prioritize_own_vision360_ticket',{p_ticket:ticket_id,p_analyst:access.chatAnalystId,p_start:start,p_end:end,p_hash:vote.data.source_hash})
+ if(result.error)throw new ApiError(503,'Prioridade indisponível.')
+ return json({status:['prioritized','processing','available'].includes(result.data)?result.data:'awaiting_evidence'})
+})}
