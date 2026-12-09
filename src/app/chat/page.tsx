@@ -1962,7 +1962,7 @@ function ChatAnalystPortal({
 
   async function analyzeQualitativeTicket(ticketId: string, force = false) {
     setOpenQualitativeTicketId(ticketId)
-    if (!force && qualitativeByTicket[ticketId]?.analysis) return
+    setQualitativeByTicket((current) => { const next = {...current}; delete next[ticketId]; return next })
     setQualitativeLoadingTicketId(ticketId)
 
     try {
