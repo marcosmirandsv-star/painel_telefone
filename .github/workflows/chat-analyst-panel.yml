@@ -1,7 +1,7 @@
 name: Chat analyst panel regression
 on:
   push:
-    branches: [fix/chat-analyst-panel-simplification, fix/chat-analyst-ticket-feedback, fix/vision360-transient-provider-retry, fix/vision360-regular-queue, fix/vision360-bounded-dispatch, fix/vision360-professional-comparison, fix/vision360-current-rated-reconciliation]
+    branches: [fix/chat-analyst-panel-simplification, fix/chat-analyst-ticket-feedback, fix/vision360-transient-provider-retry, fix/vision360-regular-queue, fix/vision360-bounded-dispatch, fix/vision360-professional-comparison, fix/vision360-current-rated-reconciliation, fix/vision360-reconcile-source-diagnostics]
 permissions:
   contents: read
 jobs:
@@ -32,5 +32,8 @@ jobs:
       - name: Validate continuous current-month reconciliation
         if: github.ref_name == 'fix/vision360-current-rated-reconciliation'
         run: node --experimental-transform-types --test tests/vision360-current-rated-reconcile.test.mts tests/clickdesk-reconcile-page.test.cjs tests/vision360-provider-503-retry.test.mts tests/vision360-regular-queue.test.mts
+      - name: Validate exact closure evidence and reconciliation diagnostics
+        if: github.ref_name == 'fix/vision360-reconcile-source-diagnostics'
+        run: node --experimental-transform-types --test tests/vision360-current-rated-reconcile.test.mts tests/clickdesk-reconcile-page.test.cjs tests/vision360-regular-queue.test.mts tests/vision360-same-second.test.mjs tests/vision360-activation.test.mts
       - name: Typecheck
         run: npx --no-install tsc --noEmit

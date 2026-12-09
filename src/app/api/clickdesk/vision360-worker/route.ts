@@ -284,7 +284,7 @@ async function execute(id:string,spec:Spec,automatic?:AutomaticCandidate,deadlin
     const iso=(v:unknown)=>typeof v==='string'&&Number.isFinite(Date.parse(v))?new Date(v).toISOString():null
     const cutoff=automatic?iso(sourceRating.rated_at):target?.cutoff,closedAt=automatic?iso(detail.closed_at):target?.closedAt
     if(!cutoff||!closedAt){await defer('automatic_preflight_gap');return null}
-    verifiedExact={cutoff,closedAt,sourceVersion:detail.updated_at,lastMessageId:String(l.last_public_message_id),lastMessageAt:new Date(String(l.last_public_at)).toISOString(),ratingHash:spec.hash,originalLabel:r.original_label,sentiment:r.sentiment}
+    verifiedExact={cutoff,closedAt,sourceVersion:detail.updated_at,lastMessageId:String(l.last_public_message_id),lastMessageAt:new Date(String(l.last_public_at)).toISOString(),ratingHash:spec.hash,originalLabel:r.original_label,sentiment:r.sentiment,...(automatic?{allowAdjacentClosureEvent:true}:{})}
     verifiedLedgerVersion=l.evidence_version
     let preflight:Awaited<ReturnType<typeof readEvidence>>
     try{preflight=await readEvidence(id,await context(candidate.data as Work),get,true)}catch(error){if(!automatic)throw error;await defer('automatic_source_unavailable');return null}
