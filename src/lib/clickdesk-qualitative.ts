@@ -94,7 +94,38 @@ export function compareProfessionalReadings(value: unknown): ProfessionalCompari
     coaching_disagreement:record(first.coaching_signal).available!==record(second.coaching_signal).available}
 }
 
+export type ProfessionalEvidence={message_id:string;quote:string}
+export type ProfessionalObservation={text:string;evidence:ProfessionalEvidence[]}
+export type ProfessionalPractice={observation:string;recommendation:string;evidence:ProfessionalEvidence[]}
+export type ProfessionalFeedback={version:1;scope:'development_only';context:ProfessionalObservation;maintain:ProfessionalPractice[];improve:ProfessionalPractice[];next_steps:ProfessionalPractice[];factors:ProfessionalObservation[];example_phrase:string;limitation:string}
+function normalizeProfessionalFeedback(value:unknown):ProfessionalFeedback|undefined {
+  const source=record(value)
+  if(source.version!==1||source.scope!=='development_only')return undefined
+  const evidence=(value:unknown)=>{
+    if(!Array.isArray(value)||!value.length||value.length>3)return null
+    const refs=value.map(record).map(e=>({message_id:shortText(e.message_id,'',120),quote:shortText(e.quote,'',240)}))
+    return refs.every(e=>e.message_id&&e.quote.length>=12)?refs:null
+  }
+  const observation=(value:unknown):ProfessionalObservation|null=>{
+    const x=record(value),refs=evidence(x.evidence),text=shortText(x.text,'',700)
+    return refs&&text?{text,evidence:refs}:null
+  }
+  const practice=(value:unknown):ProfessionalPractice|null=>{
+    const x=record(value),refs=evidence(x.evidence),observation=shortText(x.observation,'',700),recommendation=shortText(x.recommendation,'',700)
+    return refs&&observation&&recommendation?{observation,recommendation,evidence:refs}:null
+  }
+  function list<T>(value:unknown,max:number,parse:(item:unknown)=>T|null):T[]|null{
+    if(!Array.isArray(value)||value.length>max)return null
+    const items=value.map(parse)
+    return items.every(x=>x!==null)?items as T[]:null
+  }
+  const context=observation(source.context),maintain=list(source.maintain,4,practice),improve=list(source.improve,4,practice),next_steps=list(source.next_steps,3,practice),factors=list(source.factors,4,observation)
+  if(!context||!maintain||!improve||!next_steps||!factors||!(maintain.length+improve.length+next_steps.length))return undefined
+  return {version:1,scope:'development_only',context,maintain,improve,next_steps,factors,example_phrase:shortText(source.example_phrase,'',500),limitation:shortText(source.limitation,'Orientação preliminar; não determina responsabilidade nem altera indicadores.',500)}
+}
+
 export type ClickDeskQualitativeAnalysis = {
+  professional_feedback?: ProfessionalFeedback
   professional_comparison?: ProfessionalComparison
   initial_sentiment: QualitativeSentiment
   final_sentiment: QualitativeSentiment
@@ -398,8 +429,10 @@ export function normalizeQualitativeAnalysis(value: unknown, satisfactionLabel?:
 
   // This projection is derived without new model calls. The raw cache stays immutable.
   const professionalComparison=compareProfessionalReadings(source)
+  const professionalFeedback=normalizeProfessionalFeedback(source.professional_feedback)
   return {
     ...(professionalComparison?{professional_comparison:professionalComparison}:{}),
+    ...(professionalFeedback?{professional_feedback:professionalFeedback}:{}),
     initial_sentiment: initialSentiment,
     final_sentiment: finalSentiment,
     primary_cause: {
