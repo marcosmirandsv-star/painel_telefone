@@ -1,7 +1,7 @@
 import {isChatProductionEnabled} from '@/lib/chat-production-gate'
 import {ApiError, authorizeClickDeskSessionClient, handle, json} from '@/lib/chat-integration-server'
 import {getServerSupabaseConfig} from '@/lib/runtime-environment'
-import {extractTranscriptText} from '@/lib/clickdesk-qualitative'
+import {conversationFromDetail,conversationFromTranscript} from '@/lib/analyst-conversation'
 import {readFinalLedger} from '@/lib/clickdesk-ledger-server'
 import {qualitativeDisplayStatus} from '@/lib/qualitative-display'
 
@@ -71,20 +71,20 @@ async function officialGET(request:Request) {return handle(async()=>{
       const response=await fetch('https://api.desk.click.app/api/v1/tickets/'+encodeURIComponent(ticketId)+suffix,{
         headers:{Authorization:'Bearer '+apiKey,'X-Account-Id':account,Accept:'application/json'},cache:'no-store',signal:AbortSignal.timeout(20000),
       }).catch(()=>null)
-      if(!response?.ok)return ''
-      const text=await response.text().catch(()=> '')
-      if(!text.trim())return ''
-      let payload:unknown
-      try{payload=JSON.parse(text)}catch{
-        if(!response.headers.get('content-type')?.includes('text/plain'))return ''
-        payload=text
-      }
-      return extractTranscriptText(payload)
+      if(!response?.ok)return null
+      const source=await response.text().catch(()=> '')
+      if(!source.trim())return null
+      try{return JSON.parse(source) as unknown}catch{return suffix==='/transcript'&&response.headers.get('content-type')?.includes('text/plain')?source:null}
     }
-    let transcript=await readConversationSource('/transcript')
-    if(!transcript)transcript=await readConversationSource('')
-    if(!transcript)throw new ApiError(503,'O ClickDesk não disponibilizou texto desta conversa agora. Tente novamente mais tarde.')
-    return json({ticket_id:ticketId,transcript:'Texto disponível da conversa. Anexos não são exibidos nesta leitura.\n\n'+transcript})
+    const detail=await readConversationSource('')
+    let messages=conversationFromDetail(detail,ticketId)
+    let source:'structured'|'formatted'='structured'
+    if(!messages){
+      messages=conversationFromTranscript(await readConversationSource('/transcript'))
+      source='formatted'
+    }
+    if(!messages?.length)throw new ApiError(503,'O ClickDesk não disponibilizou texto estruturável desta conversa agora. Tente novamente mais tarde.')
+    return json({ticket_id:ticketId,messages,source,notice:source==='structured'?'Horários de Brasília. Anexos não são exibidos nesta leitura.':'Horários e nomes conforme transcrição da fonte; papéis dos participantes não confirmados. Anexos não são exibidos.'})
   }
   return json({items,totals:{total:items.length,positive:items.filter(item=>item.sentiment==='positive').length,negative:items.filter(item=>item.sentiment==='negative').length}})
 })}
