@@ -9,19 +9,21 @@ const plain=(x:unknown)=>JSON.parse(JSON.stringify(x))
 const id='9999999',hash='a'.repeat(64),at='2026-11-20T18:00:00Z',cutoff='2026-11-20T18:00:43.000Z',closed='2026-11-20T18:00:35.000Z',last='2026-11-20T18:00:30Z'
 const candidate={ticket_id:id,analyst_id:'person',team_id:'team',occurred_date:'2026-11-20',satisfaction_label:'negative',analyst_name:'Analista',rated_at:at,source_hash:hash,last_public_message_id:'message',last_public_at:last,evidence_version:'ledger-v1',original_label:'Ruim'}
 const work={...candidate,status:'pending',attempts:0,lease_token:null,lease_until:null}
-function harness({auth=true,production=true,gaps=[] as string[],empty=false,changed=false,neutral=false}={}){
+function harness({auth=true,production=true,gaps=[] as string[],empty=false,changed=false,neutral=false,candidates=1,elapsed=0,failed=false}={}){
  const calls:Array<{name:string;args:unknown}>=[],updates:Array<{table:string;payload:unknown;filters:Record<string,unknown>}>=[],claimed:string[]=[]
+ let selected=0,clock=Date.now(),selectedId=id
+ class Clock extends Date{static now(){return clock}}
  const tables:Record<string,unknown>={clickdesk_360_work_queue:work,clickdesk_final_ticket_ledger:{...candidate,area:'Fiscal',rating_timestamp_warning:false},clickdesk_event_ratings:{...candidate,sentiment:'negative',source_hash:changed?'b'.repeat(64):hash},chat_analysts:{name:'Analista',active:true,team_id:'team'},clickdesk_final_ticket_pending:null,clickdesk_qualitative_analyses:null}
  const admin={
   async rpc(name:string,args:unknown){calls.push({name,args:plain(args)})
-   if(name==='next_vision360_automatic_candidate')return {data:empty?[]:[{...candidate,original_label:neutral?'Neutro':'Ruim'}],error:null}
-   if(name==='claim_vision360_automatic_work')return {data:[{...work,status:'processing',attempts:1,lease_token:'lease'}],error:null}
+   if(name==='next_vision360_automatic_candidate'){if(empty||selected>=candidates)return {data:[],error:null};selectedId=String(Number(id)+selected++);return {data:[{...candidate,ticket_id:selectedId,original_label:neutral?'Neutro':'Ruim'}],error:null}}
+   if(name==='claim_vision360_automatic_work')return {data:[{...work,ticket_id:selectedId,status:'processing',attempts:1,lease_token:'lease'}],error:null}
    return {data:true,error:null}
   },
-  from(table:string){const filters:Record<string,unknown>={},chain={select(){return chain},eq(k:string,v:unknown){filters[k]=v;return chain},is(k:string,v:unknown){filters[k]=v;return chain},gt(){return chain},update(payload:unknown){updates.push({table,payload:plain(payload),filters});return chain},async single(){return {data:tables[table],error:null}},async maybeSingle(){return {data:tables[table],error:null}},then(resolve:(v:unknown)=>unknown){return Promise.resolve({error:null}).then(resolve)}};return chain}
+  from(table:string){const filters:Record<string,unknown>={},chain={select(){return chain},eq(k:string,v:unknown){filters[k]=v;return chain},is(k:string,v:unknown){filters[k]=v;return chain},gt(){return chain},update(payload:unknown){updates.push({table,payload:plain(payload),filters});if(table==='clickdesk_360_work_queue')tables[table]={...work,...(payload as object)};return chain},async single(){return {data:tables[table],error:null}},async maybeSingle(){return {data:tables[table],error:null}},then(resolve:(v:unknown)=>unknown){return Promise.resolve({error:null}).then(resolve)}};return chain}
  }
- const runner=async(options:any)=>{const result=await options.store.claim(options.ids[0]);if(result){claimed.push(result.ticket_id);const ctx=await options.store.context(result);assert.equal(ctx.ledgerMatches,true);assert.equal(ctx.exact.cutoff,cutoff)}return {results:[{ticket_id:options.ids[0],status:result?'done':'not_pending'}],csat_changed:false}}
- const runtime=runInNewContext(compiled+'\n({GET,POST})',{Request,Response,Date,AbortSignal,process:{env:{VERCEL_ENV:production?'production':'preview',NEXT_PUBLIC_SUPABASE_URL:'https://qmetbydkepfdgfqkdkai.supabase.co',CLICKDESK_API_KEY:'fake',CLICKDESK_ACCOUNT_ID:'fake'}},isCxCron:()=>auth,adminClient:()=>admin,record:(v:unknown)=>v&&typeof v==='object'&&!Array.isArray(v)?v:{},fetch:async()=>Response.json({id,updated_at:'source-v1',closed_at:closed,satisfaction:{rated_at:cutoff}}),readEvidence:async()=>({gaps,prepared:{ready:true,cutoff}}),runActivation:runner})
+ const runner=async(options:any)=>{const result=await options.store.claim(options.ids[0]);if(result){claimed.push(result.ticket_id);const ctx=await options.store.context(result);assert.equal(ctx.ledgerMatches,true);assert.equal(ctx.exact.cutoff,cutoff);clock+=elapsed}return {results:[{ticket_id:options.ids[0],status:result?(failed?'failed':'done'):'not_pending'}],csat_changed:false}}
+ const runtime=runInNewContext(compiled+'\n({GET,POST})',{Request,Response,Date:Clock,AbortSignal,DOMException,console,process:{env:{VERCEL_ENV:production?'production':'preview',NEXT_PUBLIC_SUPABASE_URL:'https://qmetbydkepfdgfqkdkai.supabase.co',CLICKDESK_API_KEY:'fake',CLICKDESK_ACCOUNT_ID:'fake'}},isCxCron:()=>auth,adminClient:()=>admin,record:(v:unknown)=>v&&typeof v==='object'&&!Array.isArray(v)?v:{},fetch:async()=>Response.json({id,updated_at:'source-v1',closed_at:closed,satisfaction:{rated_at:cutoff}}),readEvidence:async()=>({gaps,prepared:{ready:true,cutoff}}),runActivation:runner})
  const get=()=>runtime.GET(new Request('https://example.test/api/clickdesk/vision360-worker?ticket_id=untrusted'))
  const post=(ticket_id:string)=>runtime.POST(new Request('https://example.test',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({ticket_id})}))
  return {get,post,calls,updates,claimed}
@@ -41,7 +43,7 @@ test('one selected official vote uses existing exact-proof worker; URL ticket ig
 test('unverified transcript or changed rating is deferred without admission or model call',async()=>{
  for(const config of [{gaps:['source_messages_not_corroborated']},{changed:true}]){
   const h=harness(config);assert.equal((await h.get()).status,200);assert.equal(h.claimed.length,0)
-  assert.equal(h.calls.length,1);assert.equal(h.updates.length,1)
+  assert.equal(h.calls.length,2);assert.equal(h.updates.length,1)
   assert.equal((h.updates[0].payload as Record<string,unknown>).error_code,'automatic_preflight_gap')
   assert.deepEqual(h.updates[0].filters,{ticket_id:id,status:'pending',attempts:0,lease_token:null,lease_until:null})
  }
@@ -51,4 +53,15 @@ test('no candidate is idle; neutral never enters the positive/negative routine',
  assert.deepEqual(await (await a.get()).json(),{status:'idle'})
  assert.equal((await b.get()).status,503)
  assert.equal(a.claimed.length+b.claimed.length,0)
+})
+
+test('one cron dispatch processes at most four distinct eligible candidates sequentially',async()=>{
+ const h=harness({candidates:6}),r=await h.get();assert.equal(r.status,200)
+ assert.deepEqual(h.claimed,['9999999','10000000','10000001','10000002'])
+ assert.equal(h.calls.filter(x=>x.name==='claim_vision360_automatic_work').length,4)
+})
+test('do not start a second ticket beyond start window or after technical failure',async()=>{
+ for(const config of [{candidates:4,elapsed:61000},{candidates:4,failed:true}]){
+  const h=harness(config);await h.get();assert.deepEqual(h.claimed,[id]);assert.equal(h.calls.length,2)
+ }
 })

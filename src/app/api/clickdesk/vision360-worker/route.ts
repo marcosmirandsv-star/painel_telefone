@@ -175,9 +175,35 @@ export async function POST(request:Request){
  return execute(id,SCOPE[id])
 }
 // The existing authenticated cron invokes one database-selected candidate. No ticket ID from the request.
+// Reuse the six existing daily cron slots. Each ticket keeps its own atomic claim.
+// Never raise the database's daily cap or start another ticket after a technical failure.
+const DISPATCH_MAX=4
+const DISPATCH_START_WINDOW_MS=60000
+const DISPATCH_DEADLINE_MS=275000
 export async function GET(request:Request){
  if(!isCxCron(request))return json({error:'unauthorized'},401)
  if(process.env.VERCEL_ENV!=='production'||process.env.NEXT_PUBLIC_SUPABASE_URL!=='https://qmetbydkepfdgfqkdkai.supabase.co')return json({error:'production_only'},403)
+ const start=Date.now(),deadline=start+DISPATCH_DEADLINE_MS
+ const results:Record<string,unknown>[]=[]
+ for(let n=0;n<DISPATCH_MAX&&(n===0||Date.now()-start<DISPATCH_START_WINDOW_MS);n++){
+  const response=await nextAutomatic(deadline)
+  if(!response.ok)return json({status:'stopped',results,error:'dispatch_not_confirmed'},response.status)
+  const body=record(await response.json())
+  if(body.status==='idle')break
+  if(!Array.isArray(body.results)||body.results.length!==1)return json({status:'stopped',results,error:'dispatch_not_confirmed'},503)
+  const result=record(body.results[0])
+  results.push(result)
+  if(result.status==='done')continue
+  if(result.status==='not_pending'&&typeof result.ticket_id==='string'){
+   // Only skip a candidate whose preflight explicitly deferred it. No model retry.
+   const {data,error}=await adminClient().from('clickdesk_360_work_queue').select('status,attempts,error_code,next_attempt_at').eq('ticket_id',result.ticket_id).single()
+   if(!error&&data?.status==='pending'&&data.attempts===0&&data.error_code==='automatic_preflight_gap'&&Date.parse(data.next_attempt_at)>Date.now())continue
+  }
+  break
+ }
+ return json(results.length?{results,csat_changed:false}:{status:'idle'})
+}
+async function nextAutomatic(deadline:number){
  try{
   const admin=adminClient()
   const result=await admin.rpc('next_vision360_automatic_candidate',{p_ticket:null})
@@ -192,11 +218,19 @@ export async function GET(request:Request){
    ||typeof c.evidence_version!=='string'||!c.evidence_version||typeof c.analyst_id!=='string'||typeof c.team_id!=='string'||typeof c.occurred_date!=='string'||typeof c.original_label!=='string'
    ||!(['Bom','Ótimo','Ruim','Péssimo'].includes(c.original_label)))return json({error:'candidate_invalid'},503)
   const spec:Spec={name:c.analyst_name,ratedAt:c.rated_at,hash:c.source_hash,lastMessage:c.last_public_message_id,label:c.satisfaction_label as Spec['label']}
-  return execute(c.ticket_id,spec,{analyst_id:c.analyst_id,team_id:c.team_id,occurred_date:c.occurred_date,original_label:c.original_label,last_public_at:c.last_public_at,evidence_version:c.evidence_version})
+  return execute(c.ticket_id,spec,{analyst_id:c.analyst_id,team_id:c.team_id,occurred_date:c.occurred_date,original_label:c.original_label,last_public_at:c.last_public_at,evidence_version:c.evidence_version},deadline)
  }catch{return json({error:'candidate_unavailable'},503)}
 }
-async function execute(id:string,spec:Spec,automatic?:AutomaticCandidate){
+async function execute(id:string,spec:Spec,automatic?:AutomaticCandidate,deadline?:number){
  const admin=adminClient()
+ // Bound network I/O by the invocation budget, without changing the model or prompt.
+ const boundedFetch:typeof fetch=(input,init)=>{
+  if(deadline===undefined)return fetch(input,init)
+  const remaining=deadline-Date.now()
+  if(remaining<=0)return Promise.reject(new DOMException('Dispatch deadline','TimeoutError'))
+  const limit=AbortSignal.timeout(remaining)
+  return fetch(input,{...init,signal:init?.signal?AbortSignal.any([init.signal,limit]):limit})
+ }
  // A candidate with an unverified conversation remains pending, with a bounded postponement.
  async function defer(code:'automatic_preflight_gap'|'automatic_source_unavailable'){
   if(!automatic)return
@@ -238,7 +272,7 @@ async function execute(id:string,spec:Spec,automatic?:AutomaticCandidate){
     const api=process.env.CLICKDESK_API_KEY,account=process.env.CLICKDESK_ACCOUNT_ID
     if(!api||!account){await defer('automatic_source_unavailable');return null}
     const get=async(path:string)=>{
-     const response=await fetch('https://api.desk.click.app/api/v1'+path,{cache:'no-store',headers:{Authorization:'Bearer '+api,'X-Account-Id':account,Accept:'application/json'},signal:AbortSignal.timeout(20000)})
+     const response=await boundedFetch('https://api.desk.click.app/api/v1'+path,{cache:'no-store',headers:{Authorization:'Bearer '+api,'X-Account-Id':account,Accept:'application/json'},signal:AbortSignal.timeout(20000)})
      if(!response.ok)throw Error('source_unavailable')
      return response.json()
     }
@@ -254,7 +288,7 @@ async function execute(id:string,spec:Spec,automatic?:AutomaticCandidate){
     verifiedLedgerVersion=l.evidence_version
     let preflight:Awaited<ReturnType<typeof readEvidence>>
     try{preflight=await readEvidence(id,await context(candidate.data as Work),get,true)}catch(error){if(!automatic)throw error;await defer('automatic_source_unavailable');return null}
-    if(preflight.gaps.length||!preflight.prepared.ready||preflight.prepared.cutoff!==cutoff){await defer('automatic_preflight_gap');return null}
+    if(preflight.gaps.length||!preflight.prepared.ready||preflight.prepared.cutoff!==cutoff){if(automatic)console.warn('vision360_automatic_preflight',{ticket_id:id,gaps:preflight.gaps.filter(g=>/^[a-z0-9_]{1,80}$/.test(g)).slice(0,12)});await defer('automatic_preflight_gap');return null}
    }
    if((target||automatic)&&(!verifiedExact||!verifiedLedgerVersion))return null
    const claimed=(target||automatic)&&verifiedExact&&verifiedLedgerVersion
@@ -276,5 +310,5 @@ async function execute(id:string,spec:Spec,automatic?:AutomaticCandidate){
    if(result.error)throw Error('result_not_saved')
   },
  }
- try{return json(await runActivation({ids:[id],allowlist:automatic?[id]:Object.keys(SCOPE),store,textOnly:true,env:{...process.env,GEMINI_MODEL:process.env.CX360_MODEL?.trim()||'gemini-3.5-flash-lite'}}))}catch{return json({error:'activation_unavailable'},503)}
+ try{return json(await runActivation({ids:[id],allowlist:automatic?[id]:Object.keys(SCOPE),store,textOnly:true,...(automatic?{fetchImpl:boundedFetch}:{}),env:{...process.env,GEMINI_MODEL:process.env.CX360_MODEL?.trim()||'gemini-3.5-flash-lite'}}))}catch{return json({error:'activation_unavailable'},503)}
 }
