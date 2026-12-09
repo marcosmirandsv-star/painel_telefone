@@ -1,8 +1,9 @@
 import {isChatProductionEnabled} from '@/lib/chat-production-gate'
 import {ApiError, authorizeClickDeskSessionClient, handle, json} from '@/lib/chat-integration-server'
 import {getServerSupabaseConfig} from '@/lib/runtime-environment'
-import {extractTranscriptText} from '@/lib/clickdesk-qualitative'
+import {conversationFromDetail,conversationFromTranscript} from '@/lib/analyst-conversation'
 import {readFinalLedger} from '@/lib/clickdesk-ledger-server'
+import {productionReadAdmin} from '@/lib/clickdesk-final-owner-server'
 import {qualitativeDisplayStatus} from '@/lib/qualitative-display'
 
 export const runtime = 'nodejs'
@@ -71,23 +72,43 @@ async function officialGET(request:Request) {return handle(async()=>{
       const response=await fetch('https://api.desk.click.app/api/v1/tickets/'+encodeURIComponent(ticketId)+suffix,{
         headers:{Authorization:'Bearer '+apiKey,'X-Account-Id':account,Accept:'application/json'},cache:'no-store',signal:AbortSignal.timeout(20000),
       }).catch(()=>null)
-      if(!response?.ok)return ''
-      const text=await response.text().catch(()=> '')
-      if(!text.trim())return ''
-      let payload:unknown
-      try{payload=JSON.parse(text)}catch{
-        if(!response.headers.get('content-type')?.includes('text/plain'))return ''
-        payload=text
-      }
-      return extractTranscriptText(payload)
+      if(!response?.ok)return null
+      const source=await response.text().catch(()=> '')
+      if(!source.trim())return null
+      try{return JSON.parse(source) as unknown}catch{return suffix==='/transcript'&&response.headers.get('content-type')?.includes('text/plain')?source:null}
     }
-    let transcript=await readConversationSource('/transcript')
-    if(!transcript)transcript=await readConversationSource('')
-    if(!transcript)throw new ApiError(503,'O ClickDesk não disponibilizou texto desta conversa agora. Tente novamente mais tarde.')
-    return json({ticket_id:ticketId,transcript:'Texto disponível da conversa. Anexos não são exibidos nesta leitura.\n\n'+transcript})
+    const detail=await readConversationSource('')
+    let messages=conversationFromDetail(detail,ticketId)
+    let source:'structured'|'formatted'='structured'
+    if(!messages){
+      messages=conversationFromTranscript(await readConversationSource('/transcript'))
+      source='formatted'
+    }
+    if(!messages?.length)throw new ApiError(503,'O ClickDesk não disponibilizou texto estruturável desta conversa agora. Tente novamente mais tarde.')
+    return json({ticket_id:ticketId,messages,source,notice:source==='structured'?'Horários de Brasília. Anexos não são exibidos nesta leitura.':'Horários e nomes conforme transcrição da fonte; papéis dos participantes não confirmados. Anexos não são exibidos.'})
   }
   return json({items,totals:{total:items.length,positive:items.filter(item=>item.sentiment==='positive').length,negative:items.filter(item=>item.sentiment==='negative').length}})
 })}
 
 export async function GET(request:Request){if(!isChatProductionEnabled())return Response.json({erro:'Chat oficial ainda não habilitado.'},{status:404});return officialGET(request)}
 
+
+// Opening a ticket may prioritize an existing pending job; it cannot invoke a model or create work.
+export async function POST(request:Request){return handle(async()=>{
+ if(!isChatProductionEnabled())throw new ApiError(404,'Chat oficial ainda não habilitado.')
+ const config=getServerSupabaseConfig()
+ if(config.environment!=='producao'||config.url!=='https://qmetbydkepfdgfqkdkai.supabase.co'||process.env.VERCEL_ENV!=='production')throw new ApiError(403,'Disponível apenas em produção.')
+ const access=await authorizeClickDeskSessionClient(request)
+ if(access.isManagement||!access.chatAnalystId)throw new ApiError(403,'Solicitação exclusiva do acesso individual.')
+ const body=await request.json().catch(()=>null)
+ if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).length!==3||Object.keys(body).some(k=>!['start','end','ticket_id'].includes(k)))throw new ApiError(400,'Solicitação inválida.')
+ const {start,end,ticket_id}=body
+ if(typeof start!=='string'||typeof end!=='string'||typeof ticket_id!=='string'||!validDate(start)||!validDate(end)||end<start||Date.parse(end)-Date.parse(start)>31*86400000||!/^\d{1,20}$/.test(ticket_id))throw new ApiError(400,'Solicitação inválida.')
+ const vote=await access.admin.from('clickdesk_official_period_votes').select('ticket_id,analyst_id,source_hash,original_label').eq('period_start',start).eq('period_end',end).eq('ticket_id',ticket_id).eq('analyst_id',access.chatAnalystId).maybeSingle()
+ if(vote.error)throw new ApiError(503,'Avaliação indisponível.')
+ if(!vote.data||vote.data.ticket_id!==ticket_id||vote.data.analyst_id!==access.chatAnalystId||!['Bom','Ótimo','Ruim','Péssimo'].includes(vote.data.original_label)||!/^[a-f0-9]{64}$/.test(vote.data.source_hash))throw new ApiError(404,'Avaliação não encontrada.')
+ // The privileged RPC revalidates the current official vote, ownership and work state.
+ const result=await productionReadAdmin().rpc('prioritize_own_vision360_ticket',{p_ticket:ticket_id,p_analyst:access.chatAnalystId,p_start:start,p_end:end,p_hash:vote.data.source_hash})
+ if(result.error)throw new ApiError(503,'Prioridade indisponível.')
+ return json({status:['prioritized','processing','available'].includes(result.data)?result.data:'awaiting_evidence'})
+})}
