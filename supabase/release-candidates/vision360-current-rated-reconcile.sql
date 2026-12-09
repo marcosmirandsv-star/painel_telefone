@@ -36,7 +36,7 @@ begin
  -- Never flag or change an existing ledger/analysis/queue or another routine's decision.
  if p_row->>'confirmed'='false' then
   if p_row->>'reason' is null or p_row->>'reason' !~ '^[a-z_]{1,64}$'
-    or exists(select 1 from public.clickdesk_final_ticket_ledger l where l.ticket_id=p_ticket) then return false; end if;
+    or exists(select 1 from public.clickdesk_final_ticket_ledger existing_ledger where existing_ledger.ticket_id=p_ticket) then return false; end if;
   insert into public.clickdesk_final_ticket_pending as p(ticket_id,reason,evidence_source,checked_at)
   values(p_ticket,p_row->>'reason','official_rated_reconcile',clock_timestamp())
   on conflict(ticket_id) do update set reason=excluded.reason,checked_at=excluded.checked_at
