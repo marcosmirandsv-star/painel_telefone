@@ -17,6 +17,7 @@ function harness({count=20840,role='master',confirmed=false,internal=false,chang
  }}};
  class ApiError extends Error {constructor(status,message){super(message);this.status=status}}
  const mocked={
+  '@/lib/vision360-activation/exact-time.mjs':{proveExactRating:()=>({ok:false,reason:'legacy_test'})},
   '@/lib/cx360-diagnostics-server':{isCxCron:()=>internal},
   '@/lib/chat-production-gate':{isChatProductionEnabled:()=>true},
   '@/lib/chat-integration-server':{ApiError,authorizeClickDeskSessionClient:async()=>({isManagement:true,role}),
