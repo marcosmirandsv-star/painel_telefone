@@ -184,8 +184,18 @@ const DISPATCH_DEADLINE_MS=275000
 // attempt including source verification; the overall deadline remains binding.
 const DISPATCH_MIN_REMAINING_MS=155000
 export async function GET(request:Request){
- if(!isCxCron(request))return json({error:'unauthorized'},401)
+ const nativeCron=isCxCron(request)
+ const token=nativeCron?null:request.headers.get('X-Vision360-Dispatch')
+ if(!nativeCron&&(!token||!/^[a-f0-9]{64}$/.test(token)))return json({error:'unauthorized'},401)
  if(process.env.VERCEL_ENV!=='production'||process.env.NEXT_PUBLIC_SUPABASE_URL!=='https://qmetbydkepfdgfqkdkai.supabase.co')return json({error:'production_only'},403)
+ if(!nativeCron){
+  if(process.env.VERCEL_GIT_COMMIT_REF!=='main')return json({error:'production_only'},403)
+  try{
+   const admission=await adminClient().rpc('consume_vision360_dispatch_token',{p_token:token})
+   if(admission.error)return json({error:'dispatch_authorization_unavailable'},503)
+   if(admission.data!==true)return json({error:'unauthorized'},401)
+  }catch{return json({error:'dispatch_authorization_unavailable'},503)}
+ }
  const start=Date.now(),deadline=start+DISPATCH_DEADLINE_MS
  const results:Record<string,unknown>[]=[]
  for(let n=0;n<DISPATCH_MAX&&(n===0||deadline-Date.now()>=DISPATCH_MIN_REMAINING_MS);n++){
@@ -202,6 +212,8 @@ export async function GET(request:Request){
    const {data,error}=await adminClient().from('clickdesk_360_work_queue').select('status,attempts,error_code,next_attempt_at').eq('ticket_id',result.ticket_id).single()
    if(!error&&data?.status==='pending'&&data.attempts===0&&data.error_code==='automatic_preflight_gap'&&Date.parse(data.next_attempt_at)>Date.now())continue
   }
+  // Accelerated scheduling must stop on a technical failure or uncertain claim.
+  if(!nativeCron)return json({status:'stopped',results,error:'dispatch_not_confirmed'},503)
   break
  }
  console.info('vision360_dispatch_summary',{examined:results.length,done:results.filter(r=>r.status==='done').length,elapsed_ms:Date.now()-start,remaining_ms:Math.max(0,deadline-Date.now()),last_status:results.at(-1)?.status??'idle'})
