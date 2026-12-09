@@ -178,15 +178,17 @@ export async function POST(request:Request){
 // The existing authenticated cron invokes one database-selected candidate. No ticket ID from the request.
 // Reuse the six existing daily cron slots. Each ticket keeps its own atomic claim.
 // Never raise the database's daily cap or start another ticket after a technical failure.
-const DISPATCH_MAX=4
-const DISPATCH_START_WINDOW_MS=60000
+const DISPATCH_MAX=6
 const DISPATCH_DEADLINE_MS=275000
+// Observed completed attempts took up to 112s. Preserve 155s for a new
+// attempt including source verification; the overall deadline remains binding.
+const DISPATCH_MIN_REMAINING_MS=155000
 export async function GET(request:Request){
  if(!isCxCron(request))return json({error:'unauthorized'},401)
  if(process.env.VERCEL_ENV!=='production'||process.env.NEXT_PUBLIC_SUPABASE_URL!=='https://qmetbydkepfdgfqkdkai.supabase.co')return json({error:'production_only'},403)
  const start=Date.now(),deadline=start+DISPATCH_DEADLINE_MS
  const results:Record<string,unknown>[]=[]
- for(let n=0;n<DISPATCH_MAX&&(n===0||Date.now()-start<DISPATCH_START_WINDOW_MS);n++){
+ for(let n=0;n<DISPATCH_MAX&&(n===0||deadline-Date.now()>=DISPATCH_MIN_REMAINING_MS);n++){
   const response=await nextAutomatic(deadline)
   if(!response.ok)return json({status:'stopped',results,error:'dispatch_not_confirmed'},response.status)
   const body=record(await response.json())
@@ -202,6 +204,7 @@ export async function GET(request:Request){
   }
   break
  }
+ console.info('vision360_dispatch_summary',{examined:results.length,done:results.filter(r=>r.status==='done').length,elapsed_ms:Date.now()-start,remaining_ms:Math.max(0,deadline-Date.now()),last_status:results.at(-1)?.status??'idle'})
  return json(results.length?{results,csat_changed:false}:{status:'idle'})
 }
 async function nextAutomatic(deadline:number){
