@@ -1,6 +1,7 @@
 import {adminClient,authorizeManager,ApiError,handle} from '@/lib/integration-server'
 import {isCxCron} from '@/lib/cx360-diagnostics-server'
 import {POST as executeWorker, GET as executeRegular} from '../../vision360-worker/route'
+import {POST as executeReconcile} from '../../reconcile/route'
 export const runtime='nodejs'
 export const dynamic='force-dynamic'
 export const maxDuration=300
@@ -72,7 +73,8 @@ export async function GET(request:Request,{params}:{params:Promise<{slot:string}
    // Cron delivery can be delayed or reordered. Resume the first unfinished
    // authorized ticket; the SQL admission guard remains the atomic authority.
    if(!production())return json({error:'production_only'},403)
-   if(Date.now()>=Date.parse('2026-12-04T03:00:00Z'))return json({status:'expired'})
+   // The six expired pilot slots now serve current-month official rating reconciliation.
+   if(Date.now()>=Date.parse('2026-12-04T03:00:00Z'))return executeReconcile(new Request('https://painel-telefone.vercel.app/api/clickdesk/reconcile',{method:'POST',headers:{Authorization:request.headers.get('authorization')||'','Content-Type':'application/json'},body:JSON.stringify({rated_only:true,dry_run:false,limit:12})}))
    const {data,error}=await adminClient().from('vision360_six_dispatch_20261203').select('ticket_id,status')
    if(error||!data)return json({error:'dispatch_state_unavailable'},503)
    if(data.some(row=>row.status!=='done'))return json({status:'blocked'})
