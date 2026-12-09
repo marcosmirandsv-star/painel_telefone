@@ -9,18 +9,21 @@ const plain=(x:unknown)=>JSON.parse(JSON.stringify(x))
 const id='9999999',hash='a'.repeat(64),at='2026-11-20T18:00:00Z',cutoff='2026-11-20T18:00:43.000Z',closed='2026-11-20T18:00:35.000Z',last='2026-11-20T18:00:30Z'
 const candidate={ticket_id:id,analyst_id:'person',team_id:'team',occurred_date:'2026-11-20',satisfaction_label:'negative',analyst_name:'Analista',rated_at:at,source_hash:hash,last_public_message_id:'message',last_public_at:last,evidence_version:'ledger-v1',original_label:'Ruim'}
 const work={...candidate,status:'pending',attempts:0,lease_token:null,lease_until:null}
-function harness({auth=true,production=true,gaps=[] as string[],empty=false,changed=false,neutral=false,candidates=1,elapsed=0,failed=false}={}){
+function harness({auth=true,production=true,gaps=[] as string[],empty=false,changed=false,neutral=false,candidates=1,elapsed=0,failed=false,delayed=false,earlier=false,wrongRatingDate=false}={}){
  const calls:Array<{name:string;args:unknown}>=[],updates:Array<{table:string;payload:unknown;filters:Record<string,unknown>}>=[],claimed:string[]=[]
  let selected=0,clock=Date.now(),selectedId=id
  class Clock extends Date{static now(){return clock}}
- const tables:Record<string,unknown>={clickdesk_360_work_queue:work,clickdesk_final_ticket_ledger:{...candidate,area:'Fiscal',rating_timestamp_warning:false},clickdesk_event_ratings:{...candidate,sentiment:'negative',source_hash:changed?'b'.repeat(64):hash},chat_analysts:{name:'Analista',active:true,team_id:'team'},clickdesk_final_ticket_pending:null,clickdesk_qualitative_analyses:null}
+ const dates=delayed?{occurred_date:'2026-11-18',last_public_at:'2026-11-18T18:00:30Z'}:{}
+ const selectedCandidate={...candidate,...dates}
+ const selectedWork={...work,...dates}
+ const tables:Record<string,unknown>={clickdesk_360_work_queue:selectedWork,clickdesk_final_ticket_ledger:{...selectedCandidate,area:'Fiscal',rating_timestamp_warning:false},clickdesk_event_ratings:{...candidate,occurred_date:earlier?'2026-11-17':wrongRatingDate?'2026-11-21':candidate.occurred_date,sentiment:'negative',source_hash:changed?'b'.repeat(64):hash},chat_analysts:{name:'Analista',active:true,team_id:'team'},clickdesk_final_ticket_pending:null,clickdesk_qualitative_analyses:null}
  const admin={
   async rpc(name:string,args:unknown){calls.push({name,args:plain(args)})
-   if(name==='next_vision360_automatic_candidate'){if(empty||selected>=candidates)return {data:[],error:null};selectedId=String(Number(id)+selected++);return {data:[{...candidate,ticket_id:selectedId,original_label:neutral?'Neutro':'Ruim'}],error:null}}
-   if(name==='claim_vision360_automatic_work')return {data:[{...work,ticket_id:selectedId,status:'processing',attempts:1,lease_token:'lease'}],error:null}
+   if(name==='next_vision360_automatic_candidate'){if(empty||selected>=candidates)return {data:[],error:null};selectedId=String(Number(id)+selected++);return {data:[{...selectedCandidate,ticket_id:selectedId,original_label:neutral?'Neutro':'Ruim'}],error:null}}
+   if(name==='claim_vision360_automatic_work')return {data:[{...selectedWork,ticket_id:selectedId,status:'processing',attempts:1,lease_token:'lease'}],error:null}
    return {data:true,error:null}
   },
-  from(table:string){const filters:Record<string,unknown>={},chain={select(){return chain},eq(k:string,v:unknown){filters[k]=v;return chain},is(k:string,v:unknown){filters[k]=v;return chain},gt(){return chain},update(payload:unknown){updates.push({table,payload:plain(payload),filters});if(table==='clickdesk_360_work_queue')tables[table]={...work,...(payload as object)};return chain},async single(){return {data:tables[table],error:null}},async maybeSingle(){return {data:tables[table],error:null}},then(resolve:(v:unknown)=>unknown){return Promise.resolve({error:null}).then(resolve)}};return chain}
+  from(table:string){const filters:Record<string,unknown>={},chain={select(){return chain},eq(k:string,v:unknown){filters[k]=v;return chain},is(k:string,v:unknown){filters[k]=v;return chain},gt(){return chain},update(payload:unknown){updates.push({table,payload:plain(payload),filters});if(table==='clickdesk_360_work_queue')tables[table]={...selectedWork,...(payload as object)};return chain},async single(){return {data:tables[table],error:null}},async maybeSingle(){return {data:tables[table],error:null}},then(resolve:(v:unknown)=>unknown){return Promise.resolve({error:null}).then(resolve)}};return chain}
  }
  const runner=async(options:any)=>{const result=await options.store.claim(options.ids[0]);if(result){claimed.push(result.ticket_id);const ctx=await options.store.context(result);assert.equal(ctx.ledgerMatches,true);assert.equal(ctx.exact.cutoff,cutoff);clock+=elapsed}return {results:[{ticket_id:options.ids[0],status:result?(failed?'failed':'done'):'not_pending'}],csat_changed:false}}
  const runtime=runInNewContext(compiled+'\n({GET,POST})',{Request,Response,Date:Clock,AbortSignal,DOMException,console,process:{env:{VERCEL_ENV:production?'production':'preview',NEXT_PUBLIC_SUPABASE_URL:'https://qmetbydkepfdgfqkdkai.supabase.co',CLICKDESK_API_KEY:'fake',CLICKDESK_ACCOUNT_ID:'fake'}},isCxCron:()=>auth,adminClient:()=>admin,record:(v:unknown)=>v&&typeof v==='object'&&!Array.isArray(v)?v:{},fetch:async()=>Response.json({id,updated_at:'source-v1',closed_at:closed,satisfaction:{rated_at:cutoff}}),readEvidence:async()=>({gaps,prepared:{ready:true,cutoff}}),runActivation:runner})
@@ -64,4 +67,12 @@ test('do not start a second ticket beyond start window or after technical failur
  for(const config of [{candidates:4,elapsed:61000},{candidates:4,failed:true}]){
   const h=harness(config);await h.get();assert.deepEqual(h.claimed,[id]);assert.equal(h.calls.length,2)
  }
+})
+
+test('later official rating admits the original attendance identity without changing its date',async()=>{
+ const h=harness({delayed:true});assert.equal((await h.get()).status,200);assert.deepEqual(h.claimed,[id]);assert.equal(h.updates.length,0)
+ assert.equal((h.calls[1].args as Record<string,unknown>).p_last_public_at,'2026-11-18T18:00:30.000Z')
+})
+test('earlier rating or inconsistent rating date still blocks admission',async()=>{
+ for(const config of [{delayed:true,earlier:true},{delayed:true,wrongRatingDate:true}]){const h=harness(config);await h.get();assert.equal(h.claimed.length,0);assert.equal(h.updates.length,1)}
 })
