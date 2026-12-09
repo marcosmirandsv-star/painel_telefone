@@ -1,7 +1,7 @@
 name: Chat analyst panel regression
 on:
   push:
-    branches: [fix/chat-analyst-panel-simplification, fix/chat-analyst-ticket-feedback, fix/vision360-transient-provider-retry, fix/vision360-regular-queue, fix/vision360-bounded-dispatch]
+    branches: [fix/chat-analyst-panel-simplification, fix/chat-analyst-ticket-feedback, fix/vision360-transient-provider-retry, fix/vision360-regular-queue, fix/vision360-bounded-dispatch, fix/vision360-professional-comparison]
 permissions:
   contents: read
 jobs:
@@ -26,5 +26,8 @@ jobs:
       - name: Validate regular queue authorization and exact proof
         if: github.ref_name == 'fix/vision360-regular-queue' || github.ref_name == 'fix/vision360-bounded-dispatch'
         run: node --experimental-transform-types --test tests/vision360-regular-queue.test.mts
+      - name: Verify existing qualitative display and professional comparison
+        if: github.ref_name == 'fix/vision360-professional-comparison'
+        run: node --experimental-transform-types --test tests/vision360-professional-comparison.test.mts tests/qualitative-display.test.mts tests/vision360-activation.test.mts
       - name: Typecheck
         run: npx --no-install tsc --noEmit
