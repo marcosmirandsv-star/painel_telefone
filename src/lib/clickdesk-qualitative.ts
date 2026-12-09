@@ -53,7 +53,49 @@ export type QualitativeCxJourney = {
   source: 'generated' | 'contextual_from_existing_analysis'
 }
 
+export type ProfessionalComparison = {
+  kind: 'maintain' | 'develop'
+  summaries: [string, string]
+  shared_evidence_count: number
+  coaching_disagreement: boolean
+}
+
+/** Separate agreement on professional direction from full semantic convergence.
+ * Only the already verified, redacted independent readings qualify.
+ * Identical classification or overlapping evidence alone never proves compatible advice.
+ * Do not alter the strict audit result, cause, responsibility or human decision.
+ */
+export function compareProfessionalReadings(value: unknown): ProfessionalComparison | undefined {
+  const source=record(value), coverage=record(source._source_coverage)
+  if(source._analysis_version!==3||source._two_independent_readings!==true||source._readings_agreed!==false||
+     source._evidence_redacted!==true||source.exclusion_eligible!==false||
+     coverage.mode!=='snapshot_verified'||coverage.text_only!==true||coverage.partial!==true||coverage.exhaustive!==false||
+     !Array.isArray(source._independent_readings)||source._independent_readings.length!==2)return undefined
+  const [first,second]=source._independent_readings.map(record)
+  if([first,second].some(r=>r._evidence_redacted!==true||r.exclusion_eligible!==false||
+    record(r.primary_cause).category!=='unclear'||record(r.human_influence).classification!=='unclear'||
+    record(r.controllability).classification!=='unclear'))return undefined
+  const a=record(first.analyst_takeaway),b=record(second.analyst_takeaway)
+  const kind=a.kind
+  if((kind!=='maintain'&&kind!=='develop')||b.kind!==kind)return undefined
+  const summaries=[shortText(a.summary,''),shortText(b.summary,'')] as [string,string]
+  if(summaries.some(x=>!x))return undefined
+  const refs=(r:Record<string,unknown>)=>{
+    if(!Array.isArray(r.development_evidence)||!Array.isArray(r.evidence_refs))return []
+    const catalogue=r.evidence_refs.map(record)
+    return r.development_evidence.map(record).filter(e=>e.scope==='analyst_behavior'&&
+      typeof e.message_id==='string'&&e.message_id.length>0&&typeof e.quote==='string'&&e.quote.length>=12&&e.quote.length<=240&&
+      catalogue.some(c=>c.scope===e.scope&&c.message_id===e.message_id&&c.quote===e.quote))
+      .map(e=>JSON.stringify([e.message_id,e.quote]))
+  }
+  const shared=new Set(refs(first).filter(key=>refs(second).includes(key)))
+  if(!shared.size)return undefined
+  return {kind,summaries,shared_evidence_count:shared.size,
+    coaching_disagreement:record(first.coaching_signal).available!==record(second.coaching_signal).available}
+}
+
 export type ClickDeskQualitativeAnalysis = {
+  professional_comparison?: ProfessionalComparison
   initial_sentiment: QualitativeSentiment
   final_sentiment: QualitativeSentiment
   primary_cause: {
@@ -354,7 +396,10 @@ export function normalizeQualitativeAnalysis(value: unknown, satisfactionLabel?:
       ? 'generated' : 'contextual_from_existing_analysis',
   }
 
+  // This projection is derived without new model calls. The raw cache stays immutable.
+  const professionalComparison=compareProfessionalReadings(source)
   return {
+    ...(professionalComparison?{professional_comparison:professionalComparison}:{}),
     initial_sentiment: initialSentiment,
     final_sentiment: finalSentiment,
     primary_cause: {
