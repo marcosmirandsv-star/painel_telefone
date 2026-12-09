@@ -11,7 +11,7 @@ import {
   buildChatPerformanceDiagnostic,
   type ChatPerformanceDiagnostic,
 } from '@/lib/chat-diagnostic'
-import { normalizeQualitativeAnalysis, qualitativeAnalysisVersion, QUALITATIVE_ANALYSIS_VERSION } from '@/lib/clickdesk-qualitative'
+import { normalizeQualitativeAnalysis, qualitativeAnalysisVersion, QUALITATIVE_ANALYSIS_VERSION, type ProfessionalComparison } from '@/lib/clickdesk-qualitative'
 import { chatBusinessDate, chatPeriodBounds, selectChatPresentationRow } from '@/lib/chat-presentation'
 import { clickDeskDailyAvailable, clickDeskPublicationDay, publishedClickDeskEnd, isOfficialClickDeskSource } from '@/lib/clickdesk-publication'
 import { sumChatVoteRows } from '@/lib/clickdesk-csat'
@@ -799,6 +799,7 @@ type ClickDeskQualitativeResponse = {
   validation_status?: 'pending' | 'approved' | 'rejected'
   validated_at?: string | null
   analysis?: {
+    professional_comparison?: ProfessionalComparison
     initial_sentiment: string
     final_sentiment: string
     primary_cause: {
@@ -1177,6 +1178,14 @@ function Operation360PatternList({
   )
 }
 
+function ProfessionalDirection({comparison}:{comparison:ProfessionalComparison}){
+  return <div className="space-y-2 text-sm leading-6">
+    <strong className="text-slate-100">{comparison.kind==='maintain'?'Prática a manter':'Possibilidade de desenvolvimento'} · direção comum das duas leituras</strong>
+    <p className="text-xs text-slate-400">{comparison.shared_evidence_count} evidência(s) textual(is) em comum. As recomendações abaixo são preliminares; a compatibilidade integral ainda requer revisão da gestão. O motivo da nota e a responsabilidade não foram determinados.{comparison.coaching_disagreement?' As leituras divergem quanto ao sinal de coaching.':''}</p>
+    {comparison.summaries.map((summary,i)=><p key={i}><span className="text-slate-400">Leitura {i+1}: </span>{summary}</p>)}
+  </div>
+}
+
 function QualitativeAnalysisCard({
   result: rawResult,
   onReanalyze,
@@ -1216,6 +1225,7 @@ function QualitativeAnalysisCard({
 
   if (!result.analysis) return null
 
+  const comparison=rawResult.validation_status!=='rejected'?rawResult.analysis?.professional_comparison:undefined
   const analystTakeawayLabel =
     result.analysis.analyst_takeaway.kind === 'maintain'
       ? 'O que vale manter'
@@ -1429,7 +1439,7 @@ function QualitativeAnalysisCard({
       )}
 
       <div className="mt-4 rounded-lg border border-white/10 bg-slate-950/30 px-3 py-3 text-sm">
-        {audience === 'analyst' ? (
+        {comparison ? <ProfessionalDirection comparison={comparison}/> : audience === 'analyst' ? (
           <>
             <span className="text-slate-500">{analystTakeawayLabel}: </span>
             <strong
@@ -1501,10 +1511,10 @@ function AnalystTicketFeedback({result,category}:{result:ClickDeskQualitativeRes
     <div><strong>Contexto do atendimento</strong><p>{a.primary_cause.summary}</p></div>
     <div><strong>{positive?'Condutas observadas':'Possível motivo da insatisfação'}</strong><p>{positive?a.cx_coaching.observable_analyst_behavior:a.cx_coaching.negative_rating_hypothesis}</p></div>
     {!positive&&<div><strong>O que estava sob seu controle</strong><p>{a.controllability.summary}</p><p className="mt-1">{a.human_influence.summary}</p></div>}
-    <div><strong>{positive?'O que vale manter':'Como conduzir um caso semelhante'}</strong>
+    {a.professional_comparison&&result.validation_status!=='rejected'?<ProfessionalDirection comparison={a.professional_comparison}/>:(<div><strong>{positive?'O que vale manter':'Como conduzir um caso semelhante'}</strong>
       <p>{positive?(a.analyst_takeaway.kind==='maintain'?a.analyst_takeaway.summary:'A análise não identificou uma prática específica a manter com segurança.'):(a.analyst_takeaway.kind==='develop'?a.analyst_takeaway.summary:a.cx_journey?.source==='generated'?a.cx_journey.analyst_action:a.cx_coaching.practice_to_improve)}</p>
       {!positive&&a.cx_coaching.suggested_phrase&&<p className="mt-2 italic text-slate-300">Exemplo de abordagem: “{a.cx_coaching.suggested_phrase}”</p>}
-    </div>
+    </div>)}
     {a.evidence_summary.length>0&&<details><summary className="cursor-pointer text-slate-300">Evidências da conversa</summary><ul className="mt-2 list-disc pl-5">{a.evidence_summary.map((value,i)=><li key={i}>{value}</li>)}</ul></details>}
     <p className="text-xs text-slate-400">{a.cx_coaching.attribution_caution}{a.limitations.length>0?' · '+a.limitations.join(' · '):''}</p>
   </section>
