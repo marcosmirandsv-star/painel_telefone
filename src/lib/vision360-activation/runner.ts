@@ -12,7 +12,7 @@ export const record=(v:unknown):Record<string,unknown>=>v!==null&&typeof v==='ob
 const text=(v:unknown)=>typeof v==='string'?v:''
 const sameName=(a:string,b:string)=>a.normalize('NFKC').trim().replace(/\s+/g,' ').toLocaleLowerCase('pt-BR')===b.normalize('NFKC').trim().replace(/\s+/g,' ').toLocaleLowerCase('pt-BR')
 export type Work={ticket_id:string;analyst_id:string;team_id:string;occurred_date:string;satisfaction_label:string;attempts:number;lease_token:string}
-export type ExactContext={lastMessageId:string;lastMessageAt:string;ratingHash:string;originalLabel:string;sentiment:string;cutoff:string;closedAt:string;sourceVersion:string}
+export type ExactContext={lastMessageId:string;lastMessageAt:string;ratingHash:string;originalLabel:string;sentiment:string;cutoff:string;closedAt:string;sourceVersion:string;allowAdjacentClosureEvent?:boolean}
 export type Context={analystName:string;ratedAt:string;area:string|null;ledgerMatches:boolean;ratingLabel?:'positive'|'negative'|'neutral';exact?:ExactContext}
 export interface Store {
  claim(id:string):Promise<Work|null>
@@ -76,7 +76,7 @@ export async function readEvidence(id:string,context:Context,get:Get,textOnly=fa
  const snapshotsVerified=!gaps.some(g=>['source_identity_mismatch','source_version_unverified','source_collections_unavailable','source_messages_not_corroborated','events_identity_unverified'].includes(g))
  const scopeLimit=textOnly?'Escopo autorizado: somente texto das mensagens; anexos e mídias não foram analisados e não sustentam conclusões. ':''
  const limitation=scopeLimit+(snapshotsVerified?'Leitura parcial: snapshots retornados por detalhe e mensagens conferem, com eventos disponíveis. Não comprova cobertura exaustiva, outros tickets ou canais. O motivo da avaliação permanece indeterminado; outros canais e conteúdos fora deste recorte permanecem sem verificação.':'Cobertura não verificada: identidade, versão, coleções ou conteúdo retornado não puderam ser corroborados. Não afirmar concordância dos snapshots ou ausência de atendimento; conferir as lacunas registradas.')
- return {prepared,gaps:[...new Set([...gaps,...prepared.gaps])],coverage:{attachments_analyzed:false,text_only:textOnly,mode:snapshotsVerified?'snapshot_verified':'unverified',exhaustive:false,partial:true,version,message_count:messages?.length??0,event_count:events?.length??0,limitation,...(exact?.ok&&gaps.length===0?{exact_rating_at:exact.cutoff,exact_closed_at:exact.closedAt,official_rating_at:context.ratedAt,rating_hash:exact.ratingHash}:{})}}
+ return {prepared,gaps:[...new Set([...gaps,...prepared.gaps])],coverage:{attachments_analyzed:false,text_only:textOnly,mode:snapshotsVerified?'snapshot_verified':'unverified',exhaustive:false,partial:true,version,message_count:messages?.length??0,event_count:events?.length??0,limitation,...(exact?.ok&&gaps.length===0?{exact_rating_at:exact.cutoff,exact_closed_at:exact.closedAt,exact_closure_event_at:exact.closureEventAt,official_rating_at:context.ratedAt,rating_hash:exact.ratingHash}:{})}}
 }
 const enumeration=(values:string[])=>({type:'string',enum:values})
 const stringSchema={type:'string'}
