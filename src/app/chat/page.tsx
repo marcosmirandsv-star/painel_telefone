@@ -11,7 +11,7 @@ import {
   buildChatPerformanceDiagnostic,
   type ChatPerformanceDiagnostic,
 } from '@/lib/chat-diagnostic'
-import { normalizeQualitativeAnalysis, qualitativeAnalysisVersion, QUALITATIVE_ANALYSIS_VERSION, type ProfessionalComparison } from '@/lib/clickdesk-qualitative'
+import { normalizeQualitativeAnalysis, qualitativeAnalysisVersion, QUALITATIVE_ANALYSIS_VERSION, type ProfessionalComparison, type ProfessionalFeedback } from '@/lib/clickdesk-qualitative'
 import { chatBusinessDate, chatPeriodBounds, selectChatPresentationRow } from '@/lib/chat-presentation'
 import { clickDeskDailyAvailable, clickDeskPublicationDay, publishedClickDeskEnd, isOfficialClickDeskSource } from '@/lib/clickdesk-publication'
 import { sumChatVoteRows } from '@/lib/clickdesk-csat'
@@ -800,6 +800,7 @@ type ClickDeskQualitativeResponse = {
   validated_at?: string | null
   analysis?: {
     professional_comparison?: ProfessionalComparison
+    professional_feedback?: ProfessionalFeedback
     initial_sentiment: string
     final_sentiment: string
     primary_cause: {
@@ -1505,6 +1506,21 @@ function AnalystTicketFeedback({result,category}:{result:ClickDeskQualitativeRes
   if(result.error||!result.analysis)return <p role="status" className="mt-3 text-sm text-amber-100">{result.error||'A análise deste atendimento ainda não está disponível.'}</p>
   const a=result.analysis
   const positive=category==='positive'
+  const guidance=a.professional_feedback
+  if(guidance&&result.validation_status!=='rejected'){
+    const evidence=(refs:{message_id:string;quote:string}[])=><details className="mt-1 text-xs text-slate-400"><summary className="cursor-pointer">Evidências da conversa</summary><ul className="mt-1 space-y-1">{refs.map((ref,i)=><li key={i}>“{ref.quote}”</li>)}</ul></details>
+    const practices=(title:string,items:typeof guidance.maintain,empty:string)=><div><h5 className="font-semibold text-slate-100">{title}</h5>{items.length?<ul className="mt-2 space-y-3">{items.map((item,i)=><li key={i} className="border-l border-white/15 pl-3"><p>{item.observation}</p><p className="mt-1 text-slate-300">{item.recommendation}</p>{evidence(item.evidence)}</li>)}</ul>:<p className="text-slate-400">{empty}</p>}</div>
+    return <section className="mt-3 space-y-4 rounded-lg border border-white/10 p-4 text-sm leading-6">
+      <h4 className="font-semibold text-slate-100">Orientação de desenvolvimento profissional</h4>
+      <div><h5 className="font-semibold">Contexto do atendimento</h5><p>{guidance.context.text}</p>{evidence(guidance.context.evidence)}</div>
+      {practices('Pontos a manter',guidance.maintain,'Não foi identificada uma prática específica com evidência suficiente.')}
+      {practices('Pontos de melhoria',guidance.improve,'Nenhuma oportunidade específica foi sustentada pelas mensagens disponíveis.')}
+      {practices('Como agir em situações semelhantes',guidance.next_steps,'Não há orientação adicional sustentada pelas evidências.')}
+      {guidance.example_phrase&&<div><strong>Exemplo de abordagem</strong><p className="italic">“{guidance.example_phrase}”</p></div>}
+      <div><h5 className="font-semibold">Fatores que podem ter influenciado a experiência</h5>{guidance.factors.length?<ul className="mt-1 space-y-2">{guidance.factors.map((item,i)=><li key={i}><p>{item.text}</p>{evidence(item.evidence)}</li>)}</ul>:<p>Não foi possível identificar fatores adicionais.</p>}</div>
+      <p className="text-xs text-slate-400">{guidance.limitation}</p>
+    </section>
+  }
   return <section className="mt-3 space-y-3 rounded-lg border border-white/10 p-4 text-sm leading-6">
     <h4 className="font-semibold text-slate-100">{positive?'O que contribuiu para a boa experiência?':'O que pode explicar a avaliação negativa?'}</h4>
     <p className="text-xs text-slate-400">{result.validation_status==='approved'?'Análise selecionada pela gestão para feedback.':'Leitura da IA ainda não selecionada pela gestão para feedback.'} A nota não comprova, sozinha, a causa da avaliação.</p>

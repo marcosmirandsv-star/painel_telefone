@@ -2,6 +2,8 @@ import {adminClient} from '@/lib/integration-server'
 import {isCxCron} from '@/lib/cx360-diagnostics-server'
 import {runActivation,readEvidence,type Work,type Store,type ExactContext,record} from '@/lib/vision360-activation/runner'
 
+import {runProfessionalPilot} from '@/lib/vision360-activation/professional-feedback'
+
 export const runtime='nodejs'
 export const maxDuration=300
 export const dynamic='force-dynamic'
@@ -183,7 +185,28 @@ const DISPATCH_DEADLINE_MS=275000
 // Observed completed attempts took up to 112s. Preserve 155s for a new
 // attempt including source verification; the overall deadline remains binding.
 const DISPATCH_MIN_REMAINING_MS=155000
+async function professionalPilot(request:Request){
+ if(process.env.VERCEL_ENV!=='production'||process.env.VERCEL_GIT_COMMIT_REF!=='main'||process.env.NEXT_PUBLIC_SUPABASE_URL!=='https://qmetbydkepfdgfqkdkai.supabase.co')return json({error:'production_only'},403)
+ const token=request.headers.get('X-Vision360-Professional-Pilot')
+ if(!token||!/^[a-f0-9]{64}$/.test(token))return json({error:'unauthorized'},401)
+ const admin=adminClient()
+ const claim=await admin.rpc('claim_vision360_professional_pilot',{p_token:token})
+ if(claim.error)return json({error:'pilot_admission_unavailable'},503)
+ const ctx=record(claim.data)
+ if(ctx.id!=='1090725'||typeof ctx.lease!=='string')return json({error:'unauthorized'},401)
+ try{
+  const feedback=await runProfessionalPilot(ctx,process.env)
+  const result=await admin.rpc('finish_vision360_professional_pilot',{p_lease:ctx.lease,p_feedback:feedback,p_error:null})
+  if(result.error||result.data!==true)throw Error('professional_result_not_saved')
+  return json({status:'done',ticket_id:ctx.id,csat_changed:false})
+ }catch(error){
+  const code=error instanceof Error&&/^professional_[a-z0-9_]{1,60}$/.test(error.message)?error.message:'professional_pilot_failed'
+  const result=await admin.rpc('finish_vision360_professional_pilot',{p_lease:ctx.lease,p_feedback:null,p_error:code})
+  return json({status:'failed',error:result.error||result.data!==true?'professional_result_not_saved':code},503)
+ }
+}
 export async function GET(request:Request){
+ if(new URL(request.url).searchParams.get('professional_pilot')==='1')return professionalPilot(request)
  const nativeCron=isCxCron(request)
  const token=nativeCron?null:request.headers.get('X-Vision360-Dispatch')
  if(!nativeCron&&(!token||!/^[a-f0-9]{64}$/.test(token)))return json({error:'unauthorized'},401)
