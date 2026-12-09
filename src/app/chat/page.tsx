@@ -11,7 +11,7 @@ import {
   buildChatPerformanceDiagnostic,
   type ChatPerformanceDiagnostic,
 } from '@/lib/chat-diagnostic'
-import { normalizeQualitativeAnalysis, qualitativeAnalysisVersion, QUALITATIVE_ANALYSIS_VERSION, type ProfessionalComparison } from '@/lib/clickdesk-qualitative'
+import { normalizeQualitativeAnalysis, qualitativeAnalysisVersion, QUALITATIVE_ANALYSIS_VERSION, type ProfessionalComparison, type ProfessionalFeedback } from '@/lib/clickdesk-qualitative'
 import { chatBusinessDate, chatPeriodBounds, selectChatPresentationRow } from '@/lib/chat-presentation'
 import { clickDeskDailyAvailable, clickDeskPublicationDay, publishedClickDeskEnd, isOfficialClickDeskSource } from '@/lib/clickdesk-publication'
 import { sumChatVoteRows } from '@/lib/clickdesk-csat'
@@ -800,6 +800,7 @@ type ClickDeskQualitativeResponse = {
   validated_at?: string | null
   analysis?: {
     professional_comparison?: ProfessionalComparison
+    professional_feedback?: ProfessionalFeedback
     initial_sentiment: string
     final_sentiment: string
     primary_cause: {
