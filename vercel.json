@@ -34,27 +34,27 @@
     },
     {
       "path": "/api/clickdesk/vision360-auto/7",
-      "schedule": "0 22 * * *"
+      "schedule": "0 12 * * *"
     },
     {
       "path": "/api/clickdesk/vision360-auto/8",
-      "schedule": "10 22 * * *"
+      "schedule": "0 13 * * *"
     },
     {
       "path": "/api/clickdesk/vision360-auto/9",
-      "schedule": "20 22 * * *"
+      "schedule": "0 14 * * *"
     },
     {
       "path": "/api/clickdesk/vision360-auto/10",
-      "schedule": "30 22 * * *"
+      "schedule": "0 15 * * *"
     },
     {
       "path": "/api/clickdesk/vision360-auto/11",
-      "schedule": "40 22 * * *"
+      "schedule": "0 16 * * *"
     },
     {
       "path": "/api/clickdesk/vision360-auto/12",
-      "schedule": "50 22 * * *"
+      "schedule": "0 17 * * *"
     }
   ]
 }
