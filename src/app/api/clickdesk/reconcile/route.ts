@@ -108,7 +108,7 @@ async function currentRatedBatch(limit:number) {
     const roster=await admin.from('chat_analysts').select('id,name,team_id,active')
     if(candidates.error||!Array.isArray(candidates.data)||candidates.data.length>limit||roster.error)throw new ApiError(503,'Candidatos ou cadastro indisponíveis.')
     const people:Person[]=(roster.data??[]).filter(p=>p.active===true).map(p=>({id:p.id,name:p.name,team_id:p.team_id}))
-    const get=(path:string)=>{sourcePath=path.includes('/messages')?'messages':path.includes('/events')?'events':path.endsWith('/transcript')?'transcript':'detail';return safeGet(path,key,account,deadline)}
+    const get=async(path:string)=>{const kind=path.includes('/messages')?'messages':path.includes('/events')?'events':path.endsWith('/transcript')?'transcript':'detail';try{return await safeGet(path,key,account,deadline)}catch(error){sourcePath=kind;throw error}}
     for(const c of candidates.data as RatedCandidate[]){
       if(Date.now()+20000>=deadline){stop='deadline';break}
       if(!/^\d{1,20}$/.test(c.ticket_id)||!(/^[a-f0-9]{64}$/).test(c.source_hash)||!['positive','negative'].includes(c.sentiment))throw new ApiError(503,'Candidato oficial inválido.')
