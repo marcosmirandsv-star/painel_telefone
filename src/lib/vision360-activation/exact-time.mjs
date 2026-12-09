@@ -19,7 +19,13 @@ export function proveExactRating(input) {
  if(!events.length||events.some(e=>at(e.created_at??e.timestamp)===null||!known(e.old??e.from)||!known(e.new??e.to)))return fail('status_history_unverified');
  const time=e=>at(e.created_at??e.timestamp);
  const final=events.filter(e=>closed(e.new??e.to)&&!closed(e.old??e.from)).sort((a,b)=>time(a)-time(b)).at(-1);
- if(!final||time(final)!==end||!['user','agent','human'].includes(norm(final.actor_type))||norm(obj(final.actor).name??final.actor)!==norm(c.analystName)||events.some(e=>e!==final&&time(e)>=end))return fail('closure_unverified');
+ // The automatic path may corroborate the observed ClickDesk representation:
+ // closed_at is stored one second before the single explicit closure event.
+ // Preserve both exact instants; never infer a closer or allow intervening events.
+ const closureEventAt=final?time(final):null;
+ const adjacent=c.allowAdjacentClosureEvent===true&&closureEventAt===end+1000&&closureEventAt<exact&&at(first.updated_at)>=closureEventAt&&
+  Boolean(final.id)&&final.is_bot!==true&&obj(final.actor).is_bot!==true;
+ if(!final||!(closureEventAt===end||adjacent)||!['user','agent','human'].includes(norm(final.actor_type))||norm(obj(final.actor).name??final.actor)!==norm(c.analystName)||events.some(e=>e!==final&&time(e)>=end))return fail('closure_unverified');
  const rows=input.messages.map(obj),m=rows.filter(v=>String(v.id)===c.lastMessageId);
  const author=v=>norm(typeof v.author==='string'?v.author:obj(v.author).name??v.author_name);
  const human=v=>['agent','human'].includes(norm(v.author_type??obj(v.author).type))&&norm(v.visibility)==='public'&&v.public!==false&&v.is_public!==false&&v.is_bot!==true&&obj(v.author).is_bot!==true;
@@ -32,5 +38,5 @@ export function proveExactRating(input) {
  const tied=rows.filter(v=>human(v)&&String(v.id)!==c.lastMessageId&&at(v.created_at??v.timestamp)===message);
  const sameAuthor=v=>author(v)===norm(c.analystName)&&(!authorId(v)&&!authorId(m[0])||!!authorId(v)&&authorId(v)===authorId(m[0]));
  if(rows.some(v=>at(v.created_at??v.timestamp)===null)||tied.some(v=>!sameAuthor(v))||rows.some(v=>human(v)&&at(v.created_at??v.timestamp)>message&&at(v.created_at??v.timestamp)<exact))return fail('last_human_unverified');
- return {ok:true,cutoff:new Date(exact).toISOString(),closedAt:new Date(end).toISOString(),lastMessageAt:new Date(message).toISOString(),sourceVersion:first.updated_at,ratingHash:c.ratingHash,score:s.rating};
+ return {ok:true,cutoff:new Date(exact).toISOString(),closedAt:new Date(end).toISOString(),closureEventAt:new Date(closureEventAt).toISOString(),lastMessageAt:new Date(message).toISOString(),sourceVersion:first.updated_at,ratingHash:c.ratingHash,score:s.rating};
 }
