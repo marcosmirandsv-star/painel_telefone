@@ -7,7 +7,7 @@ const source=readFileSync(new URL('../src/app/api/clickdesk/vision360-auto/[slot
 const compiled=ts.transpileModule(source.replace(/^import[^\r\n]*\r?\n/gm,'').replace(/export /g,''),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}}).outputText
 const plain=(x:unknown)=>JSON.parse(JSON.stringify(x))
 function harness({role='master',admit=true,cron=false,outcome='convergent_review',workerStatus=200,pilotComplete=false}={}){
- const calls:Array<{name:string;args:unknown}>=[],updates:Array<{payload:unknown;filters:Record<string,unknown>}>=[],workerIds:string[]=[],regularCalls:string[]=[]
+ const calls:Array<{name:string;args:unknown}>=[],updates:Array<{payload:unknown;filters:Record<string,unknown>}>=[],workerIds:string[]=[],regularCalls:string[]=[],reconcileCalls:unknown[]=[]
  let admitted=false
  const admin={async rpc(name:string,args:unknown){
   calls.push({name,args:plain(args)})
@@ -22,10 +22,10 @@ function harness({role='master',admit=true,cron=false,outcome='convergent_review
  }}
  class ApiError extends Error{constructor(public status:number,message:string){super(message)}}
  class FixedDate extends Date{static now(){return Date.parse('2026-12-08T13:00:00Z')}}
- const runtime=runInNewContext(compiled+'\n({POST,GET})',{Date:FixedDate,Request,Response,process:{env:{VERCEL_ENV:'production',NEXT_PUBLIC_SUPABASE_URL:'https://qmetbydkepfdgfqkdkai.supabase.co',CRON_SECRET:'test-only'}},ApiError,adminClient:()=>admin,authorizeManager:async()=>({admin,role,userId:'master-id'}),isCxCron:()=>cron,handle:async(fn:()=>Promise<Response>)=>{try{return await fn()}catch(e){return Response.json({erro:(e as Error).message},{status:(e as ApiError).status||500})}},executeRegular:async(req:Request)=>{regularCalls.push(req.url);return Response.json({status:'idle'})},executeWorker:async(req:Request)=>{const body=await req.json();workerIds.push(body.ticket_id);return new Response(null,{status:workerStatus})}})
+ const runtime=runInNewContext(compiled+'\n({POST,GET})',{Date:FixedDate,Request,Response,process:{env:{VERCEL_ENV:'production',NEXT_PUBLIC_SUPABASE_URL:'https://qmetbydkepfdgfqkdkai.supabase.co',CRON_SECRET:'test-only'}},ApiError,adminClient:()=>admin,authorizeManager:async()=>({admin,role,userId:'master-id'}),isCxCron:()=>cron,handle:async(fn:()=>Promise<Response>)=>{try{return await fn()}catch(e){return Response.json({erro:(e as Error).message},{status:(e as ApiError).status||500})}},executeReconcile:async(req:Request)=>{reconcileCalls.push(await req.json());return Response.json({status:'done'})},executeRegular:async(req:Request)=>{regularCalls.push(req.url);return Response.json({status:'idle'})},executeWorker:async(req:Request)=>{const body=await req.json();workerIds.push(body.ticket_id);return new Response(null,{status:workerStatus})}})
  const post=(slot:string,body:unknown)=>runtime.POST(new Request('https://example.test',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)}),{params:Promise.resolve({slot})})
  const get=(slot:string)=>runtime.GET(new Request('https://example.test'),{params:Promise.resolve({slot})})
- return {post,get,calls,updates,workerIds,regularCalls}
+ return {post,get,calls,updates,workerIds,regularCalls,reconcileCalls}
 }
 test('Master explicitly retries only the stopped 503 ticket; original request history is not overwritten',async()=>{
  const h=harness(),body={ticket_id:'1097741',action:'retry_provider_503'},r=await h.post('3',body)
@@ -65,4 +65,10 @@ test('completed pilot uses regular queue without new schedules or pilot executio
  assert.ok(h.calls.every(x=>x.name==='vision360_auto_completed_20261202'))
  assert.equal(h.regularCalls.length,1)
  assert.equal(h.workerIds.length+h.updates.length,0)
+})
+
+test('expired pilot cron reuses existing reconciliation route; no pilot or analysis call',async()=>{
+ const h=harness({cron:true}),r=await h.get('7');assert.equal(r.status,200)
+ assert.deepEqual(plain(h.reconcileCalls),[{rated_only:true,dry_run:false,limit:12}])
+ assert.equal(h.calls.length+h.workerIds.length+h.regularCalls.length,0)
 })
