@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {runInNewContext} from 'node:vm'
 import ts from 'typescript'
+import {conversationFromDetail,conversationFromTranscript} from '../src/lib/analyst-conversation.ts'
 import {qualitativeDisplayStatus} from '../src/lib/qualitative-display.ts'
 
 const own='97f0071d-ae22-4d90-8c4d-1545e00b4a7d',other='24e897bb-80c4-4710-be3f-b5a71efabe41'
@@ -22,8 +23,8 @@ function harness({environment='producao',capture=true,management=false,emptyTran
   const GET=runInNewContext(compiled+'\nGET',{ApiError,URL,Date,Set,AbortSignal,Response,isChatProductionEnabled:()=>environment==='producao',
     getServerSupabaseConfig:()=>({environment}),authorizeClickDeskSessionClient:async()=>({isManagement:management,chatAnalystId:own,admin:db}),
     handle:async(fn:()=>Promise<Response>)=>{try{return await fn()}catch(error){return Response.json({erro:(error as Error).message},{status:(error as ApiError).status||503})}},json:Response.json,
-    extractTranscriptText:(payload:unknown)=>payload?'Conversa de teste':'',readFinalLedger:async()=>[],qualitativeDisplayStatus,
-    process:{env:{CLICKDESK_API_KEY:'fixture',CLICKDESK_ACCOUNT_ID:'fixture'}},fetch:async(url:string)=>{fetches++;return Response.json(url.endsWith('/transcript')&&emptyTranscript||!url.endsWith('/transcript')&&emptyDetail?null:{fixture:true})},
+    conversationFromDetail,conversationFromTranscript,readFinalLedger:async()=>[],qualitativeDisplayStatus,
+    process:{env:{CLICKDESK_API_KEY:'fixture',CLICKDESK_ACCOUNT_ID:'fixture'}},fetch:async(url:string)=>{fetches++;return Response.json(url.endsWith('/transcript')?(emptyTranscript?null:{transcript:'[04/11/2026 12:00] Analista: Conversa de teste'}):(emptyDetail?null:{id:100,messages:[{id:1,author:'Analista',author_type:'agent',visibility:'public',body:'Conversa de teste',created_at:'2026-11-04T15:00:00Z',attachments:[]}]}))},
   }) as (r:Request)=>Promise<Response>
   return {runOctober:()=>GET(new Request('https://example.test/api?start=2026-10-01&end=2026-10-31')),run:(query='')=>GET(new Request('https://example.test/api?start=2026-11-01&end=2026-11-11'+query)),stats:()=>({fetches,queries})}
 }
@@ -41,7 +42,7 @@ test('outro analista e ambiente de homologação são recusados antes de consult
 })
 test('conversa de ticket alheio não é enviada à API; própria abre sem disparar IA',async()=>{
   const h=harness();assert.equal((await h.run('&ticket_id=102')).status,404);assert.equal(h.stats().fetches,0)
-  const response=await h.run('&ticket_id=100');assert.equal(response.status,200);assert.match((await response.json()).transcript,/Conversa de teste$/);assert.equal(h.stats().fetches,1)
+  const response=await h.run('&ticket_id=100');assert.equal(response.status,200);assert.equal((await response.json()).messages[0].text,'Conversa de teste');assert.equal(h.stats().fetches,1)
 })
 test('captura ausente e datas inválidas não aparecem como zero avaliações',async()=>{
   assert.equal((await harness({capture:false}).run()).status,503)
@@ -49,10 +50,10 @@ test('captura ausente e datas inválidas não aparecem como zero avaliações',a
 })
 
 
-test('transcript sem conteúdo consulta o próprio ticket após comprovar autoria',async()=>{
-  const h=harness({emptyTranscript:true}),response=await h.run('&ticket_id=100')
+test('detalhe sem conteúdo consulta a transcrição própria após comprovar autoria',async()=>{
+  const h=harness({emptyDetail:true}),response=await h.run('&ticket_id=100')
   assert.equal(response.status,200)
-  assert.match((await response.json()).transcript,/Anexos não são exibidos/)
+  assert.match((await response.json()).notice,/Anexos não são exibidos/)
   assert.equal(h.stats().fetches,2)
 })
 
