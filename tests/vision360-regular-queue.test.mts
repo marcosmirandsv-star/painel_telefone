@@ -58,13 +58,13 @@ test('no candidate is idle; neutral never enters the positive/negative routine',
  assert.equal(a.claimed.length+b.claimed.length,0)
 })
 
-test('one cron dispatch processes at most four distinct eligible candidates sequentially',async()=>{
- const h=harness({candidates:6}),r=await h.get();assert.equal(r.status,200)
- assert.deepEqual(h.claimed,['9999999','10000000','10000001','10000002'])
- assert.equal(h.calls.filter(x=>x.name==='claim_vision360_automatic_work').length,4)
+test('one cron dispatch processes at most six distinct eligible candidates sequentially',async()=>{
+ const h=harness({candidates:8}),r=await h.get();assert.equal(r.status,200)
+ assert.deepEqual(h.claimed,['9999999','10000000','10000001','10000002','10000003','10000004'])
+ assert.equal(h.calls.filter(x=>x.name==='claim_vision360_automatic_work').length,6)
 })
 test('do not start a second ticket beyond start window or after technical failure',async()=>{
- for(const config of [{candidates:4,elapsed:61000},{candidates:4,failed:true}]){
+ for(const config of [{candidates:4,elapsed:120001},{candidates:4,failed:true}]){
   const h=harness(config);await h.get();assert.deepEqual(h.claimed,[id]);assert.equal(h.calls.length,2)
  }
 })
@@ -75,4 +75,9 @@ test('later official rating admits the original attendance identity without chan
 })
 test('earlier rating or inconsistent rating date still blocks admission',async()=>{
  for(const config of [{delayed:true,earlier:true},{delayed:true,wrongRatingDate:true}]){const h=harness(config);await h.get();assert.equal(h.claimed.length,0);assert.equal(h.updates.length,1)}
+})
+
+test('use idle runtime after the former 60 second window, preserving 155 seconds for the next attempt',async()=>{
+ const h=harness({candidates:8,elapsed:61000});await h.get();assert.deepEqual(h.claimed,[id,'10000000'])
+ const boundary=harness({candidates:8,elapsed:120000});await boundary.get();assert.deepEqual(boundary.claimed,[id,'10000000'])
 })
