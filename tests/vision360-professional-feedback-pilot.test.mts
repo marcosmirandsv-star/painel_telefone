@@ -51,3 +51,29 @@ test('regular positive and negative work use one professional reading with exact
   const a=record(saved[0]);assert.equal(a._two_independent_readings,false);assert.equal(a.exclusion_eligible,false);assert.equal(a._analysis_scope,'development_only');assert.equal(record(a.primary_cause).category,'unclear');assert.equal(record(a.professional_feedback).rating_hash,'a'.repeat(64));assert.ok(normalizeQualitativeAnalysis(a).professional_feedback);assert.equal(result.csat_changed,false)
  }
 })
+
+import {encodeVerifiedSnapshot,decodeVerifiedSnapshot,transientProfessionalFailure,professionalRetryDelay} from '../src/lib/vision360-activation/verified-snapshot.ts'
+test('snapshot keeps public verified text only and rejects tampering, expiry and changed source',()=>{
+ const exact={cutoff:'2026-11-17T19:32:06Z',closedAt:'2026-11-12T20:30:21Z',sourceVersion:'2026-11-12T20:30:21Z',lastMessageId:'2',lastMessageAt:'2026-11-12T20:01:00Z',ratingHash:'a'.repeat(64),originalLabel:'Ótimo',sentiment:'positive'}
+ const context:Context={analystName:'Analista',ratedAt:'2026-11-17T19:32:00Z',area:'Fiscal',ledgerMatches:true,exact}
+ const coverage={version:exact.sourceVersion,rating_hash:exact.ratingHash,exact_rating_at:exact.cutoff,exact_closed_at:exact.closedAt,mode:'snapshot_verified',text_only:true,partial:true,exhaustive:false,attachments_analyzed:false,message_count:4,event_count:1,limitation:'fixture'}
+ const snapshot=encodeVerifiedSnapshot({prepared,gaps:[],coverage},context)
+ const row={...snapshot,source_hash:exact.ratingHash,source_version:exact.sourceVersion,ledger_version:'v1',exact_rated_at:exact.cutoff,closed_at:exact.closedAt,last_public_at:exact.lastMessageAt,last_message_id:'2',expires_at:new Date(Date.now()+60000).toISOString()}
+ const result=decodeVerifiedSnapshot(row,context,'v1')
+ assert.equal(result.prepared.messages.length,3);assert.equal(result.prepared.messages[0].authorName,'Cliente');assert.doesNotMatch(row.transcript_text,/Nota interna/)
+ for(const invalid of [{...row,transcript_text:row.transcript_text+' '},{...row,expires_at:'2000-01-01T00:00:00Z'},{...row,source_hash:'b'.repeat(64)},{...row,ledger_version:'v2'}])assert.throws(()=>decodeVerifiedSnapshot(invalid,context,'v1'),/professional_snapshot_invalid/)
+ assert.equal(transientProfessionalFailure('professional_provider_http_503'),true);assert.equal(transientProfessionalFailure('professional_reference_invalid'),false);assert.equal(professionalRetryDelay('professional_provider_http_429',1),1800000);assert.equal(professionalRetryDelay('professional_provider_http_503',2),900000)
+})
+test('professional worker consumes a stored snapshot without any ClickDesk request, even when source credentials are absent',async()=>{
+ const exact={cutoff:prepared.cutoff!,closedAt:'2026-11-12T20:30:21Z',sourceVersion:'2026-11-12T20:30:21Z',lastMessageId:'2',lastMessageAt:'2026-11-12T20:01:00Z',ratingHash:'a'.repeat(64),originalLabel:'Ótimo',sentiment:'positive'}
+ const ctx:Context={analystName:'Analista',ratedAt:'2026-11-17T19:32:00Z',area:'Fiscal',ledgerMatches:true,ratingLabel:'positive',exact}
+ const coverage={version:exact.sourceVersion,rating_hash:exact.ratingHash,exact_rating_at:exact.cutoff,exact_closed_at:exact.closedAt,mode:'snapshot_verified',text_only:true,partial:true,exhaustive:false,attachments_analyzed:false,message_count:4,event_count:1,limitation:'fixture'}
+ const snapshot=encodeVerifiedSnapshot({prepared,gaps:[],coverage},ctx)
+ const row={...snapshot,source_hash:exact.ratingHash,source_version:exact.sourceVersion,ledger_version:'v1',exact_rated_at:exact.cutoff,closed_at:exact.closedAt,last_public_at:exact.lastMessageAt,last_message_id:'2',expires_at:new Date(Date.now()+60000).toISOString()}
+ const work:Work={ticket_id:'demo',analyst_id:'person',team_id:'team',occurred_date:'2026-11-12',satisfaction_label:'positive',attempts:2,lease_token:'lease'}
+ let calls=0,sourceCalls=0,reads=0;const saved:unknown[]=[],failures:string[]=[]
+ const store:Store={claim:async()=>work,context:async()=>ctx,loadVerifiedEvidence:async()=>{reads++;return decodeVerifiedSnapshot(row,ctx,'v1')},finish:async(_w,a)=>{saved.push(a);return true},fail:async(_w,code)=>{failures.push(code)}}
+ const fetchImpl=(async(input:URL|RequestInfo)=>{if(!String(input).includes('googleapis')){sourceCalls++;throw Error('unexpected_source')}calls++;return Response.json({candidates:[{finishReason:'STOP',content:{parts:[{text:JSON.stringify(raw)}]}}]})}) as typeof fetch
+ const result=await runActivation({ids:['demo'],allowlist:['demo'],store,env:{GEMINI_API_KEY:'fixture',GEMINI_MODEL:'gemini-3.5-flash-lite'},fetchImpl,textOnly:true,professionalOnly:true})
+ assert.equal(record(result.results[0]).status,'done',JSON.stringify(result));assert.equal(calls,1);assert.equal(sourceCalls,0);assert.equal(reads,2);assert.equal(saved.length,1);assert.equal(failures.length,0)
+})
