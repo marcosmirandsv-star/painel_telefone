@@ -101,3 +101,20 @@ test('professional prompt explicitly checks chronology, technical specificity, u
  const prompt=professionalPrompt(prepared)
  for(const clause of ['informação que só apareceu depois','relato genérico de erro','uma ação que o analista já realizou','não invente nem valide instruções fiscais','deixe improve vazio'])assert.ok(prompt.toLocaleLowerCase('pt-BR').includes(clause.toLocaleLowerCase('pt-BR')),clause)
 })
+
+import {createHash} from 'node:crypto'
+test('legacy snapshot with intact hash but exposed split credential is refused rather than silently rehashed',()=>{
+ const exact={cutoff:prepared.cutoff!,closedAt:'2026-11-12T20:30:21Z',sourceVersion:'2026-11-12T20:30:21Z',lastMessageId:'2',lastMessageAt:'2026-11-12T20:01:00Z',ratingHash:'a'.repeat(64),originalLabel:'Ótimo',sentiment:'positive'}
+ const ctx:Context={analystName:'Analista',ratedAt:'2026-11-17T19:32:00Z',area:'Fiscal',ledgerMatches:true,exact}
+ const coverage={version:exact.sourceVersion,rating_hash:exact.ratingHash,exact_rating_at:exact.cutoff,exact_closed_at:exact.closedAt,mode:'snapshot_verified',text_only:true,partial:true,exhaustive:false,attachments_analyzed:false,message_count:4,event_count:1,limitation:'fixture'}
+ const messages=prepared.messages.filter(m=>m.visibility==='public').concat([
+ {id:'5',timestamp:'2026-11-12T20:04:00Z',authorName:'Analista',authorType:'agent',visibility:'public',text:'[Dados de acesso omitidos]'},
+ {id:'6',timestamp:'2026-11-12T20:05:00Z',authorName:'Cliente',authorType:'contact',visibility:'public',text:'[Resposta a possível solicitação de acesso omitida]'},
+ {id:'7',timestamp:'2026-11-12T20:06:00Z',authorName:'Cliente',authorType:'contact',visibility:'public',text:'Fixture7Z'}])
+ const transcript_text=JSON.stringify(messages),transcript_hash=createHash('sha256').update(transcript_text).digest('hex')
+ const row={transcript_text,transcript_hash,coverage,source_hash:exact.ratingHash,source_version:exact.sourceVersion,ledger_version:'v1',exact_rated_at:exact.cutoff,closed_at:exact.closedAt,last_public_at:exact.lastMessageAt,last_message_id:'2',expires_at:new Date(Date.now()+60000).toISOString()}
+ assert.throws(()=>decodeVerifiedSnapshot(row,ctx,'v1'),/professional_snapshot_privacy_review/)
+ const snapshot=encodeVerifiedSnapshot({prepared:{...prepared,messages},gaps:[],coverage},ctx)
+ assert.doesNotMatch(snapshot.transcript_text,/Fixture7Z/)
+ assert.equal(decodeVerifiedSnapshot({...row,...snapshot},ctx,'v1').prepared.messages.length,messages.length)
+})
