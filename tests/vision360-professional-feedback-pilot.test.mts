@@ -77,3 +77,27 @@ test('professional worker consumes a stored snapshot without any ClickDesk reque
  const result=await runActivation({ids:['demo'],allowlist:['demo'],store,env:{GEMINI_API_KEY:'fixture',GEMINI_MODEL:'gemini-3.5-flash-lite'},fetchImpl,textOnly:true,professionalOnly:true})
  assert.equal(record(result.results[0]).status,'done',JSON.stringify(result));assert.equal(calls,1);assert.equal(sourceCalls,0);assert.equal(reads,2);assert.equal(saved.length,1);assert.equal(failures.length,0)
 })
+
+import {maskAccessExchange} from '../src/lib/vision360-activation/access-redaction.ts'
+test('split remote-access responses stay masked across multiple customer messages and replay is idempotent',()=>{
+ const messages=[
+  {role:'agent',text:'[Dados de acesso omitidos]'},
+  {role:'contact',text:'[Resposta a possível solicitação de acesso omitida]'},
+  {role:'contact',text:'[identificador omitido]'},
+  {role:'contact',text:'Fixture7Z'},
+  {role:'agent',text:'Estou vendo a sua tela.'},
+  {role:'contact',text:'Obrigada, deu certo.'},
+  ...Array.from({length:13},()=>({role:'agent',text:'Orientação fiscal.'})),
+  {role:'contact',text:'1234'}
+ ]
+ const masked=maskAccessExchange(messages,m=>m.role==='contact')
+ assert.equal(masked[3].text,'[Resposta a possível solicitação de acesso omitida]')
+ assert.equal(masked[5].text,messages[5].text)
+ assert.equal(masked.at(-1)?.text,'1234')
+ assert.deepEqual(maskAccessExchange(masked,m=>m.role==='contact'),masked)
+ assert.equal(masked.length,messages.length)
+})
+test('professional prompt explicitly checks chronology, technical specificity, unobserved channels and completed actions',()=>{
+ const prompt=professionalPrompt(prepared)
+ for(const clause of ['informação que só apareceu depois','relato genérico de erro','uma ação que o analista já realizou','não invente nem valide instruções fiscais','deixe improve vazio'])assert.ok(prompt.toLocaleLowerCase('pt-BR').includes(clause.toLocaleLowerCase('pt-BR')),clause)
+})
