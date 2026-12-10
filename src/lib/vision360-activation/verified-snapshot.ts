@@ -9,7 +9,18 @@ export const professionalRetryDelay=(code:string,attempts:number)=>Math.max(code
 /** Only the redacted public text available to the approved professional prompt is retained. */
 export function encodeVerifiedSnapshot(evidence:Evidence,context:Context){
  if(!context.ledgerMatches||!context.exact||!evidence.prepared.ready||evidence.gaps.length||evidence.coverage.mode!=='snapshot_verified'||!evidence.coverage.text_only||evidence.coverage.rating_hash!==context.exact.ratingHash||evidence.prepared.cutoff!==context.exact.cutoff||evidence.coverage.version!==context.exact.sourceVersion)throw Error('professional_snapshot_invalid')
- const transcript=JSON.stringify(evidence.prepared.messages.filter(m=>m.visibility==='public'))
+ // The existing evidence reader already masks credentials, identifiers, links and emails.
+ // Conservatively mask a customer's immediate answer to a credential-bearing message.
+ let awaitingSensitiveReply=false
+ const messages=evidence.prepared.messages.filter(m=>m.visibility==='public').map(m=>{
+  const customer=['contact','customer','client'].includes(m.authorType)
+  const sensitive=m.text.includes('[Dados de acesso omitidos]')
+  const body=customer&&awaitingSensitiveReply?'[Resposta a possível solicitação de acesso omitida]':m.text
+  if(customer)awaitingSensitiveReply=false
+  else awaitingSensitiveReply=sensitive
+  return {...m,authorName:customer?'Cliente':m.authorName,text:body}
+ })
+ const transcript=JSON.stringify(messages)
  if(transcript.length>1000000)throw Error('professional_snapshot_too_large')
  return {transcript_text:transcript,transcript_hash:hash(transcript),coverage:evidence.coverage}
 }
