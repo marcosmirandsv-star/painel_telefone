@@ -29,3 +29,25 @@ test('do not force criticism where evidence is insufficient',()=>{
  assert.deepEqual(result.improve,[])
  assert.throws(()=>validateProfessionalFeedback({...raw,maintain:[],improve:[],next_steps:[]},prepared),/professional_no_guidance/)
 })
+
+import {runActivation,record,type Context,type Work,type Store} from '../src/lib/vision360-activation/runner.ts'
+test('regular positive and negative work use one professional reading with exact proof; neutral stays outside',async()=>{
+ const at='2026-11-16T19:20:28.000Z',end='2026-11-16T19:20:31.000Z',rated='2026-11-16T19:20:59.000Z',version='2026-11-16T19:20:34.000Z'
+ const message={id:'1',created_at:at,author:{name:'Analista',id:42,type:'agent'},author_type:'agent',visibility:'public',public:true,body:'Acesse o menu Fiscal e escolha Notas de Serviços.',attachments:[]}
+ const event={id:'close',field:'status',created_at:end,old:'open',new:'closed',actor_type:'user',actor:{name:'Analista'}}
+ for(const sentiment of ['positive','negative','neutral'] as const){
+  const label=sentiment==='positive'?'Ótimo':sentiment==='negative'?'Péssimo':'Neutro',rating=sentiment==='positive'?5:sentiment==='negative'?1:3
+  const detail={id:'demo',status:'closed',updated_at:version,closed_at:end,messages:[message],satisfaction:{rating,label,sentiment,rated_at:rated,history:[{rating,sentiment,rated_at:rated}]}}
+  const context:Context={analystName:'Analista',ratedAt:'2026-11-16T19:20:00.000Z',area:'Fiscal',ledgerMatches:true,ratingLabel:sentiment,exact:{lastMessageId:'1',lastMessageAt:at,ratingHash:'a'.repeat(64),originalLabel:label,sentiment,cutoff:rated,closedAt:end,sourceVersion:version}}
+  const work:Work={ticket_id:'demo',analyst_id:'person',team_id:'team',occurred_date:'2026-11-16',satisfaction_label:sentiment,attempts:1,lease_token:'lease'}
+  let calls=0;const saved:unknown[]=[],failed:string[]=[]
+  const store:Store={claim:async()=>work,context:async()=>context,finish:async(_w,a)=>{saved.push(a);return true},fail:async(_w,c)=>{failed.push(c)}}
+  const response={context:{text:'Orientação fiscal.',references:['E1']},maintain:[{...practice,references:['E1']}],improve:[{...practice,references:['E1']}],next_steps:[],factors:[],example_phrase:'Qual das opções aparece?'}
+  const fetchImpl=(async(input:URL|RequestInfo)=>{const u=String(input);if(u.includes('googleapis')){calls++;return Response.json({candidates:[{finishReason:'STOP',content:{parts:[{text:JSON.stringify(response)}]}}]})}return Response.json(u.endsWith('/messages')?{messages:[message]}:u.endsWith('/events')?{events:[event]}:detail)}) as typeof fetch
+  const result=await runActivation({ids:['demo'],allowlist:['demo'],store,env:{CLICKDESK_API_KEY:'fixture',CLICKDESK_ACCOUNT_ID:'fixture',GEMINI_API_KEY:'fixture',GEMINI_MODEL:'gemini-3.5-flash-lite'},fetchImpl,textOnly:true,professionalOnly:true})
+  if(sentiment==='neutral'){assert.equal(calls,0);assert.equal(saved.length,0);continue}
+  assert.equal(record(result.results[0]).status,'done',JSON.stringify(result))
+  assert.equal(calls,1);assert.equal(saved.length,1);assert.equal(failed.length,0)
+  const a=record(saved[0]);assert.equal(a._two_independent_readings,false);assert.equal(a.exclusion_eligible,false);assert.equal(a._analysis_scope,'development_only');assert.equal(record(a.primary_cause).category,'unclear');assert.equal(record(a.professional_feedback).rating_hash,'a'.repeat(64));assert.ok(normalizeQualitativeAnalysis(a).professional_feedback);assert.equal(result.csat_changed,false)
+ }
+})
