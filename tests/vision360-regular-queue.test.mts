@@ -9,28 +9,31 @@ const plain=(x:unknown)=>JSON.parse(JSON.stringify(x))
 const id='9999999',hash='a'.repeat(64),at='2026-11-20T18:00:00Z',cutoff='2026-11-20T18:00:43.000Z',closed='2026-11-20T18:00:35.000Z',last='2026-11-20T18:00:30Z'
 const candidate={ticket_id:id,analyst_id:'person',team_id:'team',occurred_date:'2026-11-20',satisfaction_label:'negative',analyst_name:'Analista',rated_at:at,source_hash:hash,last_public_message_id:'message',last_public_at:last,evidence_version:'ledger-v1',original_label:'Ruim'}
 const work={...candidate,status:'pending',attempts:0,lease_token:null,lease_until:null}
-function harness({auth=true,production=true,gaps=[] as string[],empty=false,changed=false,neutral=false,candidates=1,elapsed=0,failed=false,delayed=false,earlier=false,wrongRatingDate=false,dispatchToken=false,tokenValid=true,main=true}={}){
+function harness({auth=true,production=true,gaps=[] as string[],empty=false,changed=false,neutral=false,candidates=1,elapsed=0,failed=false,delayed=false,earlier=false,wrongRatingDate=false,dispatchToken=false,tokenValid=true,main=true,exerciseSnapshot=false,warmSnapshot=false}={}){
  const calls:Array<{name:string;args:unknown}>=[],updates:Array<{table:string;payload:unknown;filters:Record<string,unknown>}>=[],claimed:string[]=[]
- let selected=0,clock=Date.now(),selectedId=id,consumed=false
+ let selected=0,clock=Date.now(),selectedId=id,consumed=false,sourceCalls=0,snapshotLoads=0
  class Clock extends Date{static now(){return clock}}
  const dates=delayed?{occurred_date:'2026-11-18',last_public_at:'2026-11-18T18:00:30Z'}:{}
  const selectedCandidate={...candidate,...dates}
  const selectedWork={...work,...dates}
  const tables:Record<string,unknown>={clickdesk_360_work_queue:selectedWork,clickdesk_final_ticket_ledger:{...selectedCandidate,area:'Fiscal',rating_timestamp_warning:false},clickdesk_event_ratings:{...candidate,occurred_date:earlier?'2026-11-17':wrongRatingDate?'2026-11-21':candidate.occurred_date,sentiment:'negative',source_hash:changed?'b'.repeat(64):hash},chat_analysts:{name:'Analista',active:true,team_id:'team'},clickdesk_final_ticket_pending:null,clickdesk_qualitative_analyses:null}
+ const snapshotRow={exact_rated_at:cutoff,closed_at:closed,source_version:'source-v1'}
+ if(warmSnapshot)tables.clickdesk_360_verified_conversations=snapshotRow
  const admin={
   async rpc(name:string,args:unknown){calls.push({name,args:plain(args)})
    if(name==='consume_vision360_dispatch_token'){const ok=tokenValid&&!consumed;consumed=true;return {data:ok,error:null}}
    if(name==='next_vision360_automatic_candidate'){if(empty||selected>=candidates)return {data:[],error:null};selectedId=String(Number(id)+selected++);return {data:[{...selectedCandidate,ticket_id:selectedId,original_label:neutral?'Neutro':'Ruim'}],error:null}}
+   if(name==='save_vision360_verified_conversation'){tables.clickdesk_360_verified_conversations=snapshotRow;return {data:true,error:null}}
    if(name==='claim_vision360_automatic_work')return {data:[{...selectedWork,ticket_id:selectedId,status:'processing',attempts:1,lease_token:'lease'}],error:null}
    return {data:true,error:null}
   },
   from(table:string){const filters:Record<string,unknown>={},chain={select(){return chain},eq(k:string,v:unknown){filters[k]=v;return chain},is(k:string,v:unknown){filters[k]=v;return chain},gt(){return chain},update(payload:unknown){updates.push({table,payload:plain(payload),filters});if(table==='clickdesk_360_work_queue')tables[table]={...selectedWork,...(payload as object)};return chain},async single(){return {data:tables[table],error:null}},async maybeSingle(){return {data:tables[table],error:null}},then(resolve:(v:unknown)=>unknown){return Promise.resolve({error:null}).then(resolve)}};return chain}
  }
- const runner=async(options:any)=>{const result=await options.store.claim(options.ids[0]);if(result){claimed.push(result.ticket_id);const ctx=await options.store.context(result);assert.equal(ctx.ledgerMatches,true);assert.equal(ctx.exact.cutoff,cutoff);clock+=elapsed}return {results:[{ticket_id:options.ids[0],status:result?(failed?'failed':'done'):'not_pending'}],csat_changed:false}}
- const runtime=runInNewContext(compiled+'\n({GET,POST})',{URL,Request,Response,Date:Clock,AbortSignal,DOMException,console,process:{env:{VERCEL_ENV:production?'production':'preview',VERCEL_GIT_COMMIT_REF:main?'main':'preview',NEXT_PUBLIC_SUPABASE_URL:'https://qmetbydkepfdgfqkdkai.supabase.co',CLICKDESK_API_KEY:'fake',CLICKDESK_ACCOUNT_ID:'fake'}},isCxCron:()=>auth,adminClient:()=>admin,record:(v:unknown)=>v&&typeof v==='object'&&!Array.isArray(v)?v:{},fetch:async()=>Response.json({id,updated_at:'source-v1',closed_at:closed,satisfaction:{rated_at:cutoff}}),readEvidence:async()=>({gaps,prepared:{ready:true,cutoff}}),runActivation:runner})
+ const runner=async(options:any)=>{const result=await options.store.claim(options.ids[0]);if(result){claimed.push(result.ticket_id);const ctx=await options.store.context(result);assert.equal(ctx.ledgerMatches,true);assert.equal(ctx.exact.cutoff,cutoff);if(exerciseSnapshot){await options.store.loadVerifiedEvidence(result,ctx);await options.store.loadVerifiedEvidence(result,ctx)}clock+=elapsed}return {results:[{ticket_id:options.ids[0],status:result?(failed?'failed':'done'):'not_pending'}],csat_changed:false}}
+ const runtime=runInNewContext(compiled+'\n({GET,POST})',{URL,Request,Response,Date:Clock,AbortSignal,DOMException,console,process:{env:{VERCEL_ENV:production?'production':'preview',VERCEL_GIT_COMMIT_REF:main?'main':'preview',NEXT_PUBLIC_SUPABASE_URL:'https://qmetbydkepfdgfqkdkai.supabase.co',CLICKDESK_API_KEY:'fake',CLICKDESK_ACCOUNT_ID:'fake'}},isCxCron:()=>auth,adminClient:()=>admin,record:(v:unknown)=>v&&typeof v==='object'&&!Array.isArray(v)?v:{},fetch:async()=>{sourceCalls++;return Response.json({id,updated_at:'source-v1',closed_at:closed,satisfaction:{rated_at:cutoff}})},readEvidence:async()=>({gaps,prepared:{ready:true,cutoff}}),encodeVerifiedSnapshot:()=>({transcript_text:'[]',transcript_hash:hash,coverage:{}}),decodeVerifiedSnapshot:()=>{snapshotLoads++;return {gaps:[],prepared:{ready:true,cutoff}}},transientProfessionalFailure:()=>false,professionalRetryDelay:()=>300000,runActivation:runner})
  const get=()=>runtime.GET(new Request('https://example.test/api/clickdesk/vision360-worker?ticket_id=untrusted',dispatchToken?{headers:{'X-Vision360-Dispatch':'c'.repeat(64)}}:undefined))
  const post=(ticket_id:string)=>runtime.POST(new Request('https://example.test',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({ticket_id})}))
- return {get,post,calls,updates,claimed}
+ return {get,post,calls,updates,claimed,sourceCalls:()=>sourceCalls,snapshotLoads:()=>snapshotLoads}
 }
 test('automatic GET is cron-only and production-only; manual POST retains pilot scope',async()=>{
  const a=harness({auth:false}),b=harness({production:false}),c=harness()
@@ -89,4 +92,9 @@ test('single-use recovery authorization is production main only and cannot autho
 })
 test('recovery signals uncertain or failed work to the scheduler as a technical stop',async()=>{
  const h=harness({auth:false,dispatchToken:true,failed:true,candidates:4});assert.equal((await h.get()).status,503);assert.equal(h.claimed.length,1)
+})
+
+test('cold regular work persists the verified conversation once; warm work never calls ClickDesk',async()=>{
+ const cold=harness({exerciseSnapshot:true});assert.equal((await cold.get()).status,200);assert.equal(cold.sourceCalls(),1);assert.equal(cold.calls.filter(x=>x.name==='save_vision360_verified_conversation').length,1);assert.equal(cold.snapshotLoads(),2)
+ const warm=harness({exerciseSnapshot:true,warmSnapshot:true});assert.equal((await warm.get()).status,200);assert.equal(warm.sourceCalls(),0);assert.equal(warm.calls.filter(x=>x.name==='save_vision360_verified_conversation').length,0);assert.equal(warm.snapshotLoads(),3)
 })

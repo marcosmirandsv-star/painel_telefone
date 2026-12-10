@@ -34,3 +34,8 @@ export function conversationFromTranscript(payload:unknown):ConversationMessage[
  const parsed=parseAuditMessages(unique[0])
  return parsed.map(m=>({id:m.id,time:m.time,author:maskAuditText(m.author.replace(/ \[nota interna\]$/i,'')),kind:'unknown',internal:/ \[nota interna\]$/i.test(m.author),text:plain(m.text),attachmentCount:null}))
 }
+
+/** The stored analysis snapshot contains only the redacted public text before the rating. */
+export function conversationFromVerifiedMessages(messages:import('./vision360-activation/evidence.ts').PilotMessage[]):ConversationMessage[]{
+ return messages.map(m=>({id:m.id,time:format.format(new Date(m.timestamp)),author:maskAuditText(m.authorName),kind:['contact','customer','client'].includes(m.authorType)?'customer':['ai','assistant','bot'].includes(m.authorType)?'assistant':['agent','human','user'].includes(m.authorType)?'analyst':m.authorType==='system'?'system':'unknown',internal:false,text:m.text,attachmentCount:null}))
+}

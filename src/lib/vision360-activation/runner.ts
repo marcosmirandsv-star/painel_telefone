@@ -19,6 +19,8 @@ export interface Store {
  context(work:Work):Promise<Context>
  finish(work:Work,analysis:unknown,model:string,hash:string,characters:number):Promise<boolean>
  fail(work:Work,code:string):Promise<void>
+ /** Optional regular-queue snapshot loader; must return persisted and verified evidence. */
+ loadVerifiedEvidence?(work:Work,context:Context):Promise<Awaited<ReturnType<typeof readEvidence>>>
 }
 /** One narrowly authorized second attempt; all other failed rows remain untouched. */
 export function activationClaimPlan(id:string,row:unknown,now=Date.now()){
@@ -205,14 +207,14 @@ export async function runActivation(options:{ids:readonly string[];allowlist:rea
  if(options.ids.length<1||options.ids.length>2||new Set(options.ids).size!==options.ids.length||options.ids.some(id=>!options.allowlist.includes(id)))throw Error('scope_invalid')
  const e=options.env,api=e.CLICKDESK_API_KEY,account=e.CLICKDESK_ACCOUNT_ID,key=e.GEMINI_API_KEY,model=e.GEMINI_MODEL
  // Same existing project fallback as chat-feedback and neutral-pilot.
- if(!api||!account||!key||!model||!/^[-a-zA-Z0-9.]{1,100}$/.test(model))throw Error('configuration_unavailable')
+ if(((!options.professionalOnly||!options.store.loadVerifiedEvidence)&&(!api||!account))||!key||!model||!/^[-a-zA-Z0-9.]{1,100}$/.test(model))throw Error('configuration_unavailable')
  const fetcher=options.fetchImpl??fetch
- const get:Get=async path=>{const r=await fetcher('https://api.desk.click.app/api/v1'+path,{cache:'no-store',headers:{Authorization:'Bearer '+api,'X-Account-Id':account,Accept:'application/json'},signal:AbortSignal.timeout(20000)});if(!r.ok)throw Error('source_unavailable');return await r.json()}
+ const get:Get=async path=>{if(!api||!account)throw Error('source_unavailable');const r=await fetcher('https://api.desk.click.app/api/v1'+path,{cache:'no-store',headers:{Authorization:'Bearer '+api,'X-Account-Id':account,Accept:'application/json'},signal:AbortSignal.timeout(20000)});if(!r.ok)throw Error('source_unavailable');return await r.json()}
  const results=[]
  for(const id of options.ids){const work=await options.store.claim(id);if(!work){results.push({ticket_id:id,status:'not_pending'});continue}
   const providerDeadline=Date.now()+180000
   try{
-   const context=await options.store.context(work),evidence=await readEvidence(id,context,get,options.textOnly===true)
+   const context=await options.store.context(work),evidence=options.professionalOnly&&options.store.loadVerifiedEvidence?await options.store.loadVerifiedEvidence(work,context):await readEvidence(id,context,get,options.textOnly===true)
    if(evidence.gaps.length){await options.store.fail(work,'evidence_gap');results.push({ticket_id:id,status:'gap',gaps:evidence.gaps,coverage:evidence.coverage});continue}
    const transcript=JSON.stringify(evidence.prepared.messages)
    if(options.professionalOnly===true){
@@ -220,7 +222,7 @@ export async function runActivation(options:{ids:readonly string[];allowlist:rea
     const {generateProfessionalReading}=await import('./professional-feedback.ts')
     const feedback=await generateProfessionalReading(evidence.prepared,key,model,fetcher,providerDeadline)
     const latestContext=await options.store.context(work)
-    const latest=await readEvidence(id,latestContext,get,true)
+    const latest=options.store.loadVerifiedEvidence?await options.store.loadVerifiedEvidence(work,latestContext):await readEvidence(id,latestContext,get,true)
     if(!latestContext.ledgerMatches||latest.gaps.length||latest.prepared.cutoff!==evidence.prepared.cutoff||JSON.stringify(latest.prepared.messages)!==transcript||latest.coverage.version!==evidence.coverage.version||latest.coverage.exact_closure_event_at!==evidence.coverage.exact_closure_event_at)throw Error('source_changed')
     const hash=createHash('sha256').update(transcript).digest('hex')
     const caution='Orientação profissional baseada em evidências textuais; a causa da nota e a responsabilidade não foram apuradas.'

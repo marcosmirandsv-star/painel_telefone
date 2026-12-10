@@ -2,6 +2,7 @@ import {adminClient} from '@/lib/integration-server'
 import {isCxCron} from '@/lib/cx360-diagnostics-server'
 import {runActivation,readEvidence,type Work,type Store,type ExactContext,record} from '@/lib/vision360-activation/runner'
 
+import {encodeVerifiedSnapshot,decodeVerifiedSnapshot,transientProfessionalFailure,professionalRetryDelay} from '@/lib/vision360-activation/verified-snapshot'
 import {runProfessionalPilot} from '@/lib/vision360-activation/professional-feedback'
 
 export const runtime='nodejs'
@@ -271,12 +272,18 @@ async function execute(id:string,spec:Spec,automatic?:AutomaticCandidate,deadlin
   return fetch(input,{...init,signal:init?.signal?AbortSignal.any([init.signal,limit]):limit})
  }
  // A candidate with an unverified conversation remains pending, with a bounded postponement.
- async function defer(code:'automatic_preflight_gap'|'automatic_source_unavailable'){
+ async function defer(code:'automatic_preflight_gap'|'automatic_source_unavailable',retry?:{attempts:number;error_code:string}){
   if(!automatic)return
-  const result=await admin.from('clickdesk_360_work_queue').update({next_attempt_at:new Date(Date.now()+24*60*60*1000).toISOString(),error_code:code,updated_at:new Date().toISOString()}).eq('ticket_id',id).eq('status','pending').eq('attempts',0).is('lease_token',null).is('lease_until',null)
+  const result=await admin.from('clickdesk_360_work_queue').update({next_attempt_at:new Date(Date.now()+24*60*60*1000).toISOString(),error_code:retry?.error_code??code,updated_at:new Date().toISOString()}).eq('ticket_id',id).eq('status',retry?'failed':'pending').eq('attempts',retry?.attempts??0).is('lease_token',null).is('lease_until',null)
   if(result.error)throw Error('preflight_state_unavailable')
  }
  let verifiedExact:ExactContext|undefined, verifiedLedgerVersion:string|undefined
+ let preflightSnapshot:ReturnType<typeof encodeVerifiedSnapshot>|undefined
+ const loadSnapshotRow=async()=>{
+  const result=await admin.from('clickdesk_360_verified_conversations').select('*').eq('ticket_id',id).eq('source_hash',spec.hash).eq('ledger_version',automatic?.evidence_version??'').gt('expires_at',new Date().toISOString()).maybeSingle()
+  if(result.error)throw Error('professional_snapshot_unavailable')
+  return result.data
+ }
  const context=async(work:Work)=>{
   const [ledger,rating,person,pending,existing]=await Promise.all([
    admin.from('clickdesk_final_ticket_ledger').select('*').eq('ticket_id',id).single(),
@@ -301,33 +308,44 @@ async function execute(id:string,spec:Spec,automatic?:AutomaticCandidate,deadlin
    if(target||automatic){
     const w=record(candidate.data)
     const retry503=!automatic&&id==='1097741'&&w.status==='failed'&&w.attempts===1&&w.error_code==='provider_http_503'&&w.lease_token===null
+    const retry=automatic&&w.status==='failed'&&(w.attempts===1||w.attempts===2)&&typeof w.error_code==='string'&&transientProfessionalFailure(w.error_code)&&w.lease_token===null?{attempts:w.attempts,error_code:w.error_code}:undefined
     if(retry503){
      const retry=await admin.from('vision360_auto_six_requests').select('retry_status').eq('ticket_id',id).eq('status','stopped').maybeSingle()
      if(retry.error||retry.data?.retry_status!=='running')return null
-    }else if(w.status!=='pending'||w.attempts!==0||w.lease_token!==null)return null
+    }else if(!retry&&(w.status!=='pending'||w.attempts!==0||w.lease_token!==null))return null
     const [ledger,rating]=await Promise.all([admin.from('clickdesk_final_ticket_ledger').select('last_public_message_id,last_public_at,evidence_version').eq('ticket_id',id).single(),admin.from('clickdesk_event_ratings').select('source_hash,original_label,sentiment').eq('ticket_id',id).single()])
     const l=record(ledger.data),r=record(rating.data)
     if(ledger.error||rating.error||r.source_hash!==spec.hash||typeof l.evidence_version!=='string'||typeof l.last_public_at!=='string'||typeof r.original_label!=='string'||typeof r.sentiment!=='string'){await defer('automatic_preflight_gap');return null}
+    // A cache hit is tied to the same official vote and ledger revision, never to ticket ID alone.
+    const cached=automatic?await loadSnapshotRow():null
+    if(cached){
+     const snapshot=record(cached)
+     verifiedExact={cutoff:String(snapshot.exact_rated_at),closedAt:String(snapshot.closed_at),sourceVersion:String(snapshot.source_version),lastMessageId:String(l.last_public_message_id),lastMessageAt:new Date(String(l.last_public_at)).toISOString(),ratingHash:spec.hash,originalLabel:r.original_label,sentiment:r.sentiment,allowAdjacentClosureEvent:true}
+     verifiedLedgerVersion=l.evidence_version
+     decodeVerifiedSnapshot(cached,await context(candidate.data as Work),verifiedLedgerVersion)
+    }else{
     const api=process.env.CLICKDESK_API_KEY,account=process.env.CLICKDESK_ACCOUNT_ID
-    if(!api||!account){await defer('automatic_source_unavailable');return null}
+    if(!api||!account){await defer('automatic_source_unavailable',retry);return null}
     const get=async(path:string)=>{
      const response=await boundedFetch('https://api.desk.click.app/api/v1'+path,{cache:'no-store',headers:{Authorization:'Bearer '+api,'X-Account-Id':account,Accept:'application/json'},signal:AbortSignal.timeout(20000)})
      if(!response.ok)throw Error('source_unavailable')
      return response.json()
     }
     let raw:Record<string,unknown>
-    try{raw=record(await get('/tickets/'+id))}catch(error){if(!automatic)throw error;await defer('automatic_source_unavailable');return null}
+    try{raw=record(await get('/tickets/'+id))}catch(error){if(!automatic)throw error;await defer('automatic_source_unavailable',retry);return null}
     const detail=record(raw.ticket??raw.data??raw)
-    if(typeof detail.updated_at!=='string'){await defer('automatic_preflight_gap');return null}
+    if(typeof detail.updated_at!=='string'){await defer('automatic_preflight_gap',retry);return null}
     const sourceRating=record(detail.satisfaction)
     const iso=(v:unknown)=>typeof v==='string'&&Number.isFinite(Date.parse(v))?new Date(v).toISOString():null
     const cutoff=automatic?iso(sourceRating.rated_at):target?.cutoff,closedAt=automatic?iso(detail.closed_at):target?.closedAt
-    if(!cutoff||!closedAt){await defer('automatic_preflight_gap');return null}
+    if(!cutoff||!closedAt){await defer('automatic_preflight_gap',retry);return null}
     verifiedExact={cutoff,closedAt,sourceVersion:detail.updated_at,lastMessageId:String(l.last_public_message_id),lastMessageAt:new Date(String(l.last_public_at)).toISOString(),ratingHash:spec.hash,originalLabel:r.original_label,sentiment:r.sentiment,...(automatic?{allowAdjacentClosureEvent:true}:{})}
     verifiedLedgerVersion=l.evidence_version
     let preflight:Awaited<ReturnType<typeof readEvidence>>
-    try{preflight=await readEvidence(id,await context(candidate.data as Work),get,true)}catch(error){if(!automatic)throw error;await defer('automatic_source_unavailable');return null}
-    if(preflight.gaps.length||!preflight.prepared.ready||preflight.prepared.cutoff!==cutoff){if(automatic)console.warn('vision360_automatic_preflight',{ticket_id:id,gaps:preflight.gaps.filter(g=>/^[a-z0-9_]{1,80}$/.test(g)).slice(0,12)});await defer('automatic_preflight_gap');return null}
+    try{preflight=await readEvidence(id,await context(candidate.data as Work),get,true)}catch(error){if(!automatic)throw error;await defer('automatic_source_unavailable',retry);return null}
+    if(preflight.gaps.length||!preflight.prepared.ready||preflight.prepared.cutoff!==cutoff){if(automatic)console.warn('vision360_automatic_preflight',{ticket_id:id,gaps:preflight.gaps.filter(g=>/^[a-z0-9_]{1,80}$/.test(g)).slice(0,12)});await defer('automatic_preflight_gap',retry);return null}
+     if(automatic)preflightSnapshot=encodeVerifiedSnapshot(preflight,await context(candidate.data as Work))
+    }
    }
    if((target||automatic)&&(!verifiedExact||!verifiedLedgerVersion))return null
    const claimed=(target||automatic)&&verifiedExact&&verifiedLedgerVersion
@@ -337,6 +355,15 @@ async function execute(id:string,spec:Spec,automatic?:AutomaticCandidate,deadlin
    if(!Array.isArray(claimed.data)||claimed.data.length!==1)return null
    return claimed.data[0] as Work
   },context,
+  ...(automatic?{async loadVerifiedEvidence(work:Work,ctx:Awaited<ReturnType<typeof context>>){
+   if(!ctx.ledgerMatches||!verifiedLedgerVersion)throw Error('professional_snapshot_invalid')
+   if(preflightSnapshot){
+    const saved=await admin.rpc('save_vision360_verified_conversation',{p_ticket:id,p_lease:work.lease_token,p_transcript:preflightSnapshot.transcript_text,p_hash:preflightSnapshot.transcript_hash,p_coverage:preflightSnapshot.coverage})
+    if(saved.error||saved.data!==true)throw Error('professional_snapshot_not_saved')
+    preflightSnapshot=undefined
+   }
+   return decodeVerifiedSnapshot(await loadSnapshotRow(),ctx,verifiedLedgerVersion)
+  }}:{}),
   async finish(work,analysis,model,hash,characters){
    if(!(await context(work)).ledgerMatches)return false
    const lease=await admin.from('clickdesk_360_work_queue').select('ticket_id').eq('ticket_id',id).eq('status','processing').eq('lease_token',work.lease_token).gt('lease_until',new Date().toISOString()).maybeSingle()
@@ -345,7 +372,7 @@ async function execute(id:string,spec:Spec,automatic?:AutomaticCandidate,deadlin
    return !result.error&&result.data===true
   },
   async fail(work,code){
-   const result=await admin.from('clickdesk_360_work_queue').update({status:'failed',error_code:code,lease_token:null,lease_until:null,updated_at:new Date().toISOString()}).eq('ticket_id',id).eq('status','processing').eq('lease_token',work.lease_token)
+   const result=await admin.from('clickdesk_360_work_queue').update({status:'failed',error_code:code,lease_token:null,lease_until:null,updated_at:new Date().toISOString(),...(automatic&&transientProfessionalFailure(code)&&work.attempts<3?{next_attempt_at:new Date(Date.now()+professionalRetryDelay(code,work.attempts)).toISOString()}: {})}).eq('ticket_id',id).eq('status','processing').eq('lease_token',work.lease_token)
    if(result.error)throw Error('result_not_saved')
   },
  }

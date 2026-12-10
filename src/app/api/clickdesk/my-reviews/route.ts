@@ -1,9 +1,10 @@
 import {isChatProductionEnabled} from '@/lib/chat-production-gate'
 import {ApiError, authorizeClickDeskSessionClient, handle, json} from '@/lib/chat-integration-server'
 import {getServerSupabaseConfig} from '@/lib/runtime-environment'
-import {conversationFromDetail,conversationFromTranscript} from '@/lib/analyst-conversation'
+import {conversationFromDetail,conversationFromTranscript,conversationFromVerifiedMessages} from '@/lib/analyst-conversation'
 import {readFinalLedger} from '@/lib/clickdesk-ledger-server'
 import {productionReadAdmin} from '@/lib/clickdesk-final-owner-server'
+import {decodeVerifiedSnapshot} from '@/lib/vision360-activation/verified-snapshot'
 import {qualitativeDisplayStatus} from '@/lib/qualitative-display'
 
 export const runtime = 'nodejs'
@@ -66,6 +67,27 @@ async function officialGET(request:Request) {return handle(async()=>{
   if(ticketId) {
     // Never fetch a transcript until this session's exact-period ownership is proven.
     if(!items.some(item=>item.ticket_id===ticketId))throw new ApiError(404,'Ticket não encontrado para este acesso e período.')
+    // Serve only a snapshot matching the current vote, ledger ownership and revision.
+    const item=items.find(row=>row.ticket_id===ticketId)!
+    if(item.can_analyze&&['positive','negative'].includes(item.sentiment)&&start>='2026-10-01'){
+      const [ledger,vote,rating,person]=await Promise.all([
+        access.admin.from('clickdesk_final_ticket_ledger').select('ticket_id,analyst_id,team_id,occurred_date,satisfaction_label,evidence_version,last_public_message_id,last_public_at,rating_timestamp_warning').eq('ticket_id',ticketId).eq('analyst_id',analystId).maybeSingle(),
+        access.admin.from('clickdesk_official_period_votes').select('source_hash,rated_at,analyst_id,team_id,sentiment,original_label').eq('ticket_id',ticketId).eq('period_start',start).eq('period_end',end).eq('analyst_id',analystId).maybeSingle(),
+        access.admin.from('clickdesk_event_ratings').select('source_hash,rated_at,analyst_id,team_id,sentiment,original_label').eq('ticket_id',ticketId).eq('analyst_id',analystId).maybeSingle(),
+        access.admin.from('chat_analysts').select('name,team_id').eq('id',analystId).maybeSingle()
+      ])
+      const l=ledger.data,v=vote.data,r=rating.data,p=person.data
+      if(!ledger.error&&!vote.error&&!rating.error&&!person.error&&l&&v&&r&&p&&l.rating_timestamp_warning===false&&l.satisfaction_label===item.sentiment&&v.sentiment===item.sentiment&&r.sentiment===item.sentiment&&v.original_label===r.original_label&&v.source_hash===r.source_hash&&Date.parse(v.rated_at)===Date.parse(r.rated_at)&&Date.parse(v.rated_at)===Date.parse(item.rated_at)&&l.team_id===v.team_id&&l.team_id===r.team_id&&l.team_id===p.team_id){
+        const snapshot=await access.admin.from('clickdesk_360_verified_conversations').select('*').eq('ticket_id',ticketId).eq('source_hash',v.source_hash).eq('ledger_version',l.evidence_version).gt('expires_at',new Date().toISOString()).maybeSingle()
+        if(!snapshot.error&&snapshot.data){
+          const s=snapshot.data
+          try{
+            const evidence=decodeVerifiedSnapshot(s,{analystName:p.name,ratedAt:v.rated_at,area:null,ledgerMatches:true,exact:{cutoff:s.exact_rated_at,closedAt:s.closed_at,sourceVersion:s.source_version,lastMessageId:l.last_public_message_id,lastMessageAt:l.last_public_at,ratingHash:v.source_hash,originalLabel:v.original_label,sentiment:v.sentiment}},l.evidence_version)
+            return json({ticket_id:ticketId,messages:conversationFromVerifiedMessages(evidence.prepared.messages),source:'structured',notice:'Cópia textual verificada preservada até a avaliação. Horários de Brasília. Dados sensíveis mascarados; notas internas, anexos e outros canais não fazem parte desta cópia.'})
+          }catch{/* Invalid or stale snapshot is never displayed. Keep the existing authorized source fallback. */}
+        }
+      }
+    }
     const apiKey=process.env.CLICKDESK_API_KEY?.trim(),account=process.env.CLICKDESK_ACCOUNT_ID?.trim()
     if(!apiKey||!account)throw new ApiError(503,'Conversa temporariamente indisponível.')
     const readConversationSource=async(suffix:string)=>{
