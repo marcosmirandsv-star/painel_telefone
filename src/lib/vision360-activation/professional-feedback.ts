@@ -79,14 +79,22 @@ export async function runProfessionalPilot(ctx:Record<string,unknown>,env:Record
  const read=()=>readEvidence(id,context,get,true)
  const proof=await read(),hash=createHash('sha256').update(JSON.stringify(proof.prepared.messages)).digest('hex')
  if(proof.gaps.length||!proof.prepared.ready||hash!==ctx.transcript_hash||proof.coverage.version!==ctx.source_version)throw Error('professional_source_changed')
- const response=await fetcher('https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(model)+':generateContent',{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key},signal:AbortSignal.timeout(Math.min(90000,deadline-Date.now())),body:JSON.stringify({contents:[{role:'user',parts:[{text:professionalPrompt(proof.prepared)}]}],generationConfig:{responseMimeType:'application/json',responseJsonSchema:professionalFeedbackSchema(proof.prepared),maxOutputTokens:5000}})})
+ const feedback=await generateProfessionalReading(proof.prepared,key,model,fetcher,deadline)
+ const latest=await read()
+ if(latest.gaps.length||latest.coverage.version!==proof.coverage.version||JSON.stringify(latest.prepared.messages)!==JSON.stringify(proof.prepared.messages))throw Error('professional_source_changed')
+ return {...feedback,transcript_hash:hash,rating_hash:ctx.source_hash,model}
+}
+
+/** Same model, prompt and validation approved in the single-ticket pilot. */
+export async function generateProfessionalReading(prepared:PreparedEvidence,key:string,model:string,fetcher:typeof fetch,deadline:number){
+ if(!prepared.ready||!key||!/^[a-zA-Z0-9.-]{1,100}$/.test(model))throw Error('professional_configuration_unavailable')
+ if(deadline<=Date.now())throw Error('professional_timeout')
+ const response=await fetcher('https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(model)+':generateContent',{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key},signal:AbortSignal.timeout(Math.min(90000,deadline-Date.now())),body:JSON.stringify({contents:[{role:'user',parts:[{text:professionalPrompt(prepared)}]}],generationConfig:{responseMimeType:'application/json',responseJsonSchema:professionalFeedbackSchema(prepared),maxOutputTokens:5000}})})
  if(!response.ok)throw Error('professional_provider_http_'+response.status)
  const payload=record(await response.json()),candidate=record(Array.isArray(payload.candidates)?payload.candidates[0]:null)
  if(candidate.finishReason!=='STOP')throw Error('professional_provider_incomplete')
  const parts=record(candidate.content).parts
  const raw=JSON.parse((Array.isArray(parts)?parts:[]).map(record).filter(p=>!p.thought).map(p=>str(p.text)).join(''))
- const feedback=validateProfessionalFeedback(raw,proof.prepared)
- const latest=await read()
- if(latest.gaps.length||latest.coverage.version!==proof.coverage.version||JSON.stringify(latest.prepared.messages)!==JSON.stringify(proof.prepared.messages))throw Error('professional_source_changed')
- return {...feedback,transcript_hash:hash,rating_hash:ctx.source_hash,model}
+ return validateProfessionalFeedback(raw,prepared)
+
 }
