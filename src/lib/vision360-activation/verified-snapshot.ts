@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto'
 import type {Context,readEvidence} from './runner.ts'
 import type {PilotMessage} from './evidence.ts'
+import {maskAccessExchange} from './access-redaction.ts'
 type Evidence=Awaited<ReturnType<typeof readEvidence>>
 const hash=(text:string)=>createHash('sha256').update(text).digest('hex')
 const record=(v:unknown):Record<string,unknown>=>v!==null&&typeof v==='object'&&!Array.isArray(v)?v as Record<string,unknown>:{}
@@ -9,17 +10,9 @@ export const professionalRetryDelay=(code:string,attempts:number)=>Math.max(code
 /** Only the redacted public text available to the approved professional prompt is retained. */
 export function encodeVerifiedSnapshot(evidence:Evidence,context:Context){
  if(!context.ledgerMatches||!context.exact||!evidence.prepared.ready||evidence.gaps.length||evidence.coverage.mode!=='snapshot_verified'||!evidence.coverage.text_only||evidence.coverage.rating_hash!==context.exact.ratingHash||evidence.prepared.cutoff!==context.exact.cutoff||evidence.coverage.version!==context.exact.sourceVersion)throw Error('professional_snapshot_invalid')
- // The existing evidence reader already masks credentials, identifiers, links and emails.
- // Conservatively mask a customer's immediate answer to a credential-bearing message.
- let awaitingSensitiveReply=false
- const messages=evidence.prepared.messages.filter(m=>m.visibility==='public').map(m=>{
-  const customer=['contact','customer','client'].includes(m.authorType)
-  const sensitive=m.text.includes('[Dados de acesso omitidos]')
-  const body=customer&&awaitingSensitiveReply?'[Resposta a possível solicitação de acesso omitida]':m.text
-  if(customer)awaitingSensitiveReply=false
-  else awaitingSensitiveReply=sensitive
-  return {...m,authorName:customer?'Cliente':m.authorName,text:body}
- })
+ // Preserve exact identities, timestamps and public scope; mask split access replies before hashing.
+ const customer=(m:PilotMessage)=>['contact','customer','client'].includes(m.authorType)
+ const messages=maskAccessExchange(evidence.prepared.messages.filter(m=>m.visibility==='public'),customer).map(m=>({...m,authorName:customer(m)?'Cliente':m.authorName}))
  const transcript=JSON.stringify(messages)
  if(transcript.length>1000000)throw Error('professional_snapshot_too_large')
  return {transcript_text:transcript,transcript_hash:hash(transcript),coverage:evidence.coverage}
@@ -36,6 +29,8 @@ export function decodeVerifiedSnapshot(raw:unknown,context:Context,ledgerVersion
   seen.add(m.id)
  }
  const messages=parsed as PilotMessage[]
+ // Do not rewrite an immutable legacy snapshot or pass its unsafe text to the model.
+ if(maskAccessExchange(messages,m=>['contact','customer','client'].includes(m.authorType)).some((m,i)=>m.text!==messages[i].text))throw Error('professional_snapshot_privacy_review')
  const own=messages.some(m=>['agent','human'].includes(m.authorType)&&m.authorName.normalize('NFKC').trim().replace(/\s+/g,' ').toLocaleLowerCase('pt-BR')===context.analystName.normalize('NFKC').trim().replace(/\s+/g,' ').toLocaleLowerCase('pt-BR'))
  if(!own)throw Error('professional_snapshot_invalid')
  return {prepared:{ready:true,shouldCallGemini:true,gaps:[],messages,analystName:context.analystName,cutoff:exact.cutoff},gaps:[],coverage:s.coverage as Evidence['coverage']}

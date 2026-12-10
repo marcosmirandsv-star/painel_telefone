@@ -28,3 +28,16 @@ test('privacy masking and unknown markup rendered as literal text, no generated 
  assert.match(rows[0].text,/\[email\]/);assert.match(rows[0].text,/<script>texto<\/script>/)
  assert.equal(rows[0].attachmentCount,0)
 })
+
+test('live structured fallback masks access credentials split into consecutive replies',()=>{
+ const detail={id:100,messages:[m(1,'agent','Envie os dados de acesso do TeamViewer.'),m(2,'contact','123456789'),m(3,'contact','Fixture7Z'),m(4,'agent','Estou vendo sua tela.'),m(5,'contact','Obrigada, deu certo.')]}
+ const rows=conversationFromDetail(detail,'100')!
+ assert.doesNotMatch(JSON.stringify(rows),/Fixture7Z|123456789/)
+ assert.equal(rows[4].text,'Obrigada, deu certo.')
+ assert.equal(rows.length,5)
+})
+test('formatted fallback masks an opaque access reply even if role is unknown',()=>{
+ const rows=conversationFromTranscript('[02/12/2026 13:00] Analista: Envie os dados de acesso.\n[02/12/2026 13:01] Cliente: Fixture7Z')!
+ assert.doesNotMatch(JSON.stringify(rows),/Fixture7Z/)
+ assert.equal(rows.length,2)
+})
