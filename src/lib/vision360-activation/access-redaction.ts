@@ -15,7 +15,7 @@ export function maskAccessExchange<T extends {text:string}>(messages:readonly T[
   if(remaining>0)remaining--
   if(explicit.test(text)||text===omitted){remaining=12;awaiting=!customer;return {...m,text:omitted}}
   if(marker.test(text)){
-   if(text===reply||/resposta a pedido de acesso/i.test(text)){remaining=Math.max(remaining,8);awaiting=false}
+   if(text===reply||/resposta a pedido de acesso/i.test(text)){if(remaining===0)remaining=8;awaiting=false}
    return m
   }
   if(request.test(text)){remaining=12;awaiting=!customer;return m}
