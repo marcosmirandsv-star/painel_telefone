@@ -209,7 +209,7 @@ export async function runActivation(options:{ids:readonly string[];allowlist:rea
  // Same existing project fallback as chat-feedback and neutral-pilot.
  if(((!options.professionalOnly||!options.store.loadVerifiedEvidence)&&(!api||!account))||!key||!model||!/^[-a-zA-Z0-9.]{1,100}$/.test(model))throw Error('configuration_unavailable')
  const fetcher=options.fetchImpl??fetch
- const get:Get=async path=>{const r=await fetcher('https://api.desk.click.app/api/v1'+path,{cache:'no-store',headers:{Authorization:'Bearer '+api,'X-Account-Id':account,Accept:'application/json'},signal:AbortSignal.timeout(20000)});if(!r.ok)throw Error('source_unavailable');return await r.json()}
+ const get:Get=async path=>{if(!api||!account)throw Error('source_unavailable');const r=await fetcher('https://api.desk.click.app/api/v1'+path,{cache:'no-store',headers:{Authorization:'Bearer '+api,'X-Account-Id':account,Accept:'application/json'},signal:AbortSignal.timeout(20000)});if(!r.ok)throw Error('source_unavailable');return await r.json()}
  const results=[]
  for(const id of options.ids){const work=await options.store.claim(id);if(!work){results.push({ticket_id:id,status:'not_pending'});continue}
   const providerDeadline=Date.now()+180000
