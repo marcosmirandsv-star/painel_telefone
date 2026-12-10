@@ -6,7 +6,7 @@ const omitted='[Dados de acesso omitidos]'
 const reply='[Resposta a possível solicitação de acesso omitida]'
 const marker=/^\[(?:Dados de acesso omitidos|Resposta a poss[ií]vel solicita[cç][aã]o de acesso omitida|Resposta a pedido de acesso omitida|identificador omitido|identificador|cpf|cnpj|telefone|email omitido|email)\]$/i
 const request=/\b(?:teamviewer|anydesk|senha|password|dados de acesso|credenciais|c[oó]digo de acesso|c[oó]digo de verifica[cç][aã]o)\b/i
-const explicit=/\b(?:senha|password|token|api.?key|login|usu[aá]rio|teamviewer|anydesk|c[oó]digo de acesso)\s*[:=]\s*\S+/i
+const explicit=/\b(?:senha|password|token|api.?key|login|usu[aá]rio|teamviewer|anydesk|c[oó]digo de acesso)\s*(?:[:=]|\b(?:é|e|seria)\b)\s*\S+/i
 const opaque=/^(?=.{4,64}$)(?=.*\d)[A-Za-z0-9!@#$%&*_.+\-]+$/
 export function maskAccessExchange<T extends {text:string}>(messages:readonly T[],isCustomer:(m:T)=>boolean,isUnknown:(m:T)=>boolean=()=>false):T[]{
  let remaining=0,awaiting=false
