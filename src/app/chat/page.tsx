@@ -1225,6 +1225,12 @@ function QualitativeAnalysisCard({
   }
 
   if (!result.analysis) return null
+  if(result.analysis.professional_feedback&&rawResult.validation_status!=='rejected'){
+    return <div className="mt-3">
+      {audience==='management'&&<p className="text-xs text-slate-400">{result.validation_status==='approved'?'Selecionada para feedback':'Orientação preliminar · ainda não selecionada para feedback'}. A responsabilidade e a causa da nota não foram apuradas por este parecer.</p>}
+      <AnalystTicketFeedback result={result} category={result.satisfaction_label==='positive'?'positive':'negative'}/>
+    </div>
+  }
 
   const comparison=rawResult.validation_status!=='rejected'?rawResult.analysis?.professional_comparison:undefined
   const analystTakeawayLabel =

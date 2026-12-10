@@ -349,5 +349,5 @@ async function execute(id:string,spec:Spec,automatic?:AutomaticCandidate,deadlin
    if(result.error)throw Error('result_not_saved')
   },
  }
- try{return json(await runActivation({ids:[id],allowlist:automatic?[id]:Object.keys(SCOPE),store,textOnly:true,...(automatic?{fetchImpl:boundedFetch}:{}),env:{...process.env,GEMINI_MODEL:process.env.CX360_MODEL?.trim()||'gemini-3.5-flash-lite'}}))}catch{return json({error:'activation_unavailable'},503)}
+ try{return json(await runActivation({ids:[id],allowlist:automatic?[id]:Object.keys(SCOPE),store,textOnly:true,...(automatic?{fetchImpl:boundedFetch,professionalOnly:true}:{}),env:{...process.env,GEMINI_MODEL:process.env.CX360_MODEL?.trim()||'gemini-3.5-flash-lite'}}))}catch{return json({error:'activation_unavailable'},503)}
 }
