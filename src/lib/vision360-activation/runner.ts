@@ -207,7 +207,7 @@ export async function runActivation(options:{ids:readonly string[];allowlist:rea
  if(options.ids.length<1||options.ids.length>2||new Set(options.ids).size!==options.ids.length||options.ids.some(id=>!options.allowlist.includes(id)))throw Error('scope_invalid')
  const e=options.env,api=e.CLICKDESK_API_KEY,account=e.CLICKDESK_ACCOUNT_ID,key=e.GEMINI_API_KEY,model=e.GEMINI_MODEL
  // Same existing project fallback as chat-feedback and neutral-pilot.
- if(!api||!account||!key||!model||!/^[-a-zA-Z0-9.]{1,100}$/.test(model))throw Error('configuration_unavailable')
+ if(((!options.professionalOnly||!options.store.loadVerifiedEvidence)&&(!api||!account))||!key||!model||!/^[-a-zA-Z0-9.]{1,100}$/.test(model))throw Error('configuration_unavailable')
  const fetcher=options.fetchImpl??fetch
  const get:Get=async path=>{const r=await fetcher('https://api.desk.click.app/api/v1'+path,{cache:'no-store',headers:{Authorization:'Bearer '+api,'X-Account-Id':account,Accept:'application/json'},signal:AbortSignal.timeout(20000)});if(!r.ok)throw Error('source_unavailable');return await r.json()}
  const results=[]
