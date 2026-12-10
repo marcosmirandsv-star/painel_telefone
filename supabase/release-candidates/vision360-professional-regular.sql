@@ -9,6 +9,7 @@ declare w public.clickdesk_360_work_queue; l public.clickdesk_final_ticket_ledge
 begin
  select automatic_evidence into automatic from vision360_batch_private.cohort where ticket_id=p_ticket and source_hash=p_rating_hash;
  if automatic is null then
+ if p_analysis->>'_analysis_scope'='development_only' then return false;end if;
  if p_ticket not in ('1093401','1092857','1094762','1088556','1092484','1085727','1085038','1086522','1097756','1083324','1097741','1098046','1097337','1098236','1096736','1098548','1095970','1098557','1096509','1098478') then return false;end if;
  if p_rating_hash is distinct from (case p_ticket
  when '1093401' then 'd5d400262b1d93e2268058c2255137018bc53fe93e6fb51ad9dee9868609cb6f'
