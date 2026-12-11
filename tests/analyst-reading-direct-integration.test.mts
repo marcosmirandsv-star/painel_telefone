@@ -23,8 +23,8 @@ function setup(own=true){
   handle:async(fn:()=>Promise<Response>)=>{try{return await fn()}catch(error){return Response.json({error:(error as Error).message},{status:(error as ApiError).status||503})}},json:Response.json,
   verifyAnalystDirectSource:async()=>({ok:true,owner:{message_id:'m1'},structuredSource:()=>({transcript:'verified',referenceComparison:{all_reference_messages_equivalent:true},messages:[]}),proof:{sourceVersion:'v1',lastMessageAt:'2026-12-11T14:19:00Z',cutoff:'2026-12-11T14:20:50Z',closedAt:'2026-12-11T14:20:30Z'}}),
   loadNeutralAuditSource:async()=>({transcript:'verified',referenceComparison:{all_reference_messages_equivalent:true},messages:[]}),hashTranscript:()=>hash,
-  preparePilotEvidence:()=>({ready:true}),generateProfessionalReading:async()=>{calls++;if(calls===1)throw Error('professional_provider_http_503');return {context:{text:'parecer'},maintain:[],improve:[],next_steps:[]}},
-  onDemandRating,runAnalystOnDemand,retryableProviderError,process:{env:{GEMINI_API_KEY:'mock',CX360_MODEL:'mock'}},
+  preparePilotEvidence:()=>({ready:true}),requestNeutralAuditModel:()=>{throw Error('transport should be invoked only by professional generator')},generateProfessionalReading:async(_prepared:unknown,key:string,model:string,_fetch:unknown,_deadline:number,transport:unknown)=>{assert.equal(key,'neutral-key');assert.equal(model,'neutral-model');assert.equal(typeof transport,'function');calls++;if(calls===1)throw Error('professional_provider_http_503');return {context:{text:'parecer'},maintain:[],improve:[],next_steps:[]}},
+  onDemandRating,runAnalystOnDemand,retryableProviderError,process:{env:{GOOGLE_API_KEY:'neutral-key',GEMINI_MODEL:'neutral-model',GEMINI_API_KEY:'different-key',CX360_MODEL:'different-model'}},
  }) as {POST:(request:Request)=>Promise<Response>}
  return {post:()=>runtime.POST(new Request('https://example.test/api',{method:'POST',body:JSON.stringify({ticket_id:'1157713',start:'2026-12-01',end:'2026-12-31'})})),stats:()=>({calls,proofs})}
 }
