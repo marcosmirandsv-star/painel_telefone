@@ -4,6 +4,7 @@ import {useEffect,useState,type ReactNode} from 'react'
 import {supabase} from '@/lib/supabase'
 import type {ConversationMessage} from '@/lib/analyst-conversation'
 import RatingStars,{scoreFromOriginalLabel} from './RatingStars'
+import {onDemandRating} from '@/lib/analyst-on-demand'
 
 type Item={ticket_id:string;ticket_number:string;rated_at:string;sentiment:string;original_label:string;can_analyze:boolean;analysis_available?:boolean;analysis_status?:string}
 type Data={items:Item[];totals:{total:number;positive:number;negative:number}}
@@ -24,7 +25,7 @@ function ConversationView({messages,notice}:{messages:ConversationMessage[];noti
   </div>
 }
 
-function NeutralFeedbackPanel({start,end,ticketId}:{start:string;end:string;ticketId:string}){
+function NeutralFeedbackPanel({start,end,ticketId,onExisting}:{start:string;end:string;ticketId:string;onExisting?:(available:boolean)=>void}){
   const [feedback,setFeedback]=useState<NeutralFeedback|null>(null)
   const [failure,setFailure]=useState('')
   const [retry,setRetry]=useState(0)
@@ -40,7 +41,7 @@ function NeutralFeedbackPanel({start,end,ticketId}:{start:string;end:string;tick
         const response=await fetch('/api/clickdesk/my-neutral-feedback?'+query,{headers:{Authorization:'Bearer '+session.access_token},signal:controller.signal,cache:'no-store'})
         const result=await response.json()
         if(!response.ok)throw Error(result.erro||result.error||'Orientação indisponível.')
-        if(active)setFeedback(result)
+        if(active){setFeedback(result);onExisting?.(Boolean(result.available&&result.analysis))}
       }catch(error){if(active)setFailure(error instanceof Error?error.message:'Orientação indisponível.')}
     })()
     return()=>{active=false;controller.abort()}
@@ -68,13 +69,52 @@ function NeutralFeedbackPanel({start,end,ticketId}:{start:string;end:string;tick
   </div>
 }
 
+type RequestedReading={category:string;context?:string;cause?:string;responsibility?:string;actions?:string[];opinion?:string;feedback?:{context?:{text:string};maintain?:Array<{observation:string;recommendation:string}>;improve?:Array<{observation:string;recommendation:string}>;next_steps?:Array<{observation:string;recommendation:string}>;limitation?:string}}
+function RequestedReadingPanel({start,end,ticketId}:{start:string;end:string;ticketId:string}){
+ const [reading,setReading]=useState<RequestedReading|null>(null),[loading,setLoading]=useState(false),[message,setMessage]=useState('')
+ useEffect(()=>{let active=true;const controller=new AbortController();void(async()=>{
+  try{const {data:{session}}=await supabase.auth.getSession();if(!session)return
+   const query=new URLSearchParams({start,end,ticket_id:ticketId})
+   const response=await fetch('/api/clickdesk/analyst-reading?'+query,{headers:{Authorization:'Bearer '+session.access_token},signal:controller.signal,cache:'no-store'})
+   if(!response.ok)return;const result=await response.json();if(active&&result.status==='available')setReading(result.analysis)
+  }catch{/* The button retains its own explicit retry path. */}
+ })();return()=>{active=false;controller.abort()}},[start,end,ticketId])
+ async function analyze(){
+  setLoading(true);setMessage('')
+  try{
+   const {data:{session}}=await supabase.auth.getSession()
+   if(!session)throw Error('Sua sessão expirou. Entre novamente.')
+   const response=await fetch('/api/clickdesk/analyst-reading',{method:'POST',headers:{Authorization:'Bearer '+session.access_token,'Content-Type':'application/json'},body:JSON.stringify({start,end,ticket_id:ticketId})})
+   const result=await response.json()
+   if(!response.ok)throw Error(result.erro||result.error||'Análise indisponível.')
+   if(result.status==='available')setReading(result.analysis)
+   else setMessage(result.status==='processing'?'A análise já está em andamento.':result.status==='retry_wait'?'O serviço está temporariamente indisponível. Tente novamente em alguns minutos.':result.status==='changed'?'A conversa mudou durante a análise; ela não foi salva.':'Análise indisponível enquanto as evidências são verificadas.')
+  }catch(error){setMessage(error instanceof Error?error.message:'Análise indisponível.')}
+  finally{setLoading(false)}
+ }
+ const feedback=reading?.feedback
+ return <div className="mt-3 text-sm leading-6">
+  {!reading&&<button type="button" className="small-button" disabled={loading} onClick={()=>void analyze()}>{loading?'Analisando atendimento...':'Analisar com IA'}</button>}
+  {message&&<p role="status" className="mt-2 text-amber-100">{message}</p>}
+  {reading&&<div className="space-y-3 rounded-lg border border-white/10 p-3">
+   {(reading.context||feedback?.context?.text)&&<p><strong>Contexto: </strong>{reading.context||feedback?.context?.text}</p>}
+   {reading.cause&&<p><strong>Causa identificada: </strong>{reading.cause}</p>}
+   {reading.responsibility&&<p><strong>Participação do analista: </strong>{reading.responsibility}</p>}
+   {reading.opinion&&<p>{reading.opinion}</p>}
+   {reading.actions?.map((action,i)=><p key={i}>{action}</p>)}
+   {([['Práticas a manter',feedback?.maintain],['Oportunidades de melhoria',feedback?.improve],['Próximos passos',feedback?.next_steps]] as const).map(([title,items])=>items?.length?<section key={title}><strong>{title}</strong>{items.map((item,i)=><p key={i}>{item.observation} {item.recommendation}</p>)}</section>:null)}
+   {feedback?.limitation&&<p className="text-xs text-slate-400">{feedback.limitation}</p>}
+  </div>}
+ </div>
+}
+
 export default function AnalystReviews({start,end,analystId,onAnalyze,loadingTicketId,renderAnalysis}:{
   start:string;end:string;analystId:string;onAnalyze:(id:string)=>void;loadingTicketId:string;renderAnalysis:(id:string,category:'positive'|'negative')=>ReactNode
 }) {
   const [data,setData]=useState<Data|null>(null),[error,setError]=useState(''),[filter,setFilter]=useState('all')
   const [page,setPage]=useState(0),[open,setOpen]=useState<string|null>(null),[conversation,setConversation]=useState<ConversationMessage[]>([]),[opening,setOpening]=useState(false)
   const [conversationError,setConversationError]=useState(''),[notice,setNotice]=useState(''),[conversationRetry,setConversationRetry]=useState(0)
-  const [priorityStatus,setPriorityStatus]=useState('')
+  const [neutralExisting,setNeutralExisting]=useState(false)
   const [retry,setRetry]=useState(0)
   const [pendingCapture,setPendingCapture]=useState(false)
   const [expanded,setExpanded]=useState(false)
@@ -122,7 +162,7 @@ export default function AnalystReviews({start,end,analystId,onAnalyze,loadingTic
     if(!open)return
     let cancelled=false
     const controller=new AbortController()
-    setOpening(true);setConversation([]);setConversationError('');setNotice('');setPriorityStatus('')
+    setOpening(true);setConversation([]);setConversationError('');setNotice('')
     void(async()=>{
       try {
         const {data:{session}}=await supabase.auth.getSession()
@@ -138,28 +178,7 @@ export default function AnalystReviews({start,end,analystId,onAnalyze,loadingTic
     return()=>{cancelled=true;controller.abort()}
   },[open,start,end,analystId,conversationRetry])
 
-  // A request is not a new execution. The server may only prioritize an already
-  // eligible pending job, and never resets its delay, lease or attempts.
-  useEffect(()=>{
-    if(!open||!data)return
-    const item=data.items.find(row=>row.ticket_id===open)
-    if(!item||!item.can_analyze||item.analysis_available||!['Ótimo','Bom','Ruim','Péssimo'].includes(item.original_label))return
-    let active=true
-    const controller=new AbortController()
-    void(async()=>{
-      try{
-        const {data:{session}}=await supabase.auth.getSession()
-        if(!session)throw Error('Sessão expirada.')
-        const response=await fetch('/api/clickdesk/my-reviews',{method:'POST',headers:{Authorization:'Bearer '+session.access_token,'Content-Type':'application/json'},body:JSON.stringify({start,end,ticket_id:open}),signal:controller.signal})
-        const result=await response.json()
-        if(!response.ok)throw Error('Não foi possível registrar a prioridade.')
-        if(active)setPriorityStatus(result.status==='prioritized'?'Solicitação registrada na fila existente.':result.status==='processing'?'A análise já está em processamento.':result.status==='available'?'A análise foi concluída. Atualize as avaliações.':'Aguardando disponibilidade e confirmação das evidências para análise.')
-      }catch{if(active)setPriorityStatus('Não foi possível confirmar a prioridade neste momento.')}
-    })()
-    return()=>{active=false;controller.abort()}
-  },[open,start,end,data])
-
-  const category=(item:Item):'positive'|'negative'|'neutral'|'unknown'=>{const score=scoreFromOriginalLabel(item.original_label);return score===null?'unknown':score===3?'neutral':score>=4?'positive':'negative'}
+  const category=(item:Item):'positive'|'negative'|'neutral'|'unknown'=>onDemandRating(item.original_label)??'unknown'
   const items=data?.items??[]
   const categories=[{key:'positive',label:'Positivas',tone:'text-emerald-200'},{key:'neutral',label:'Neutras',tone:'text-amber-200'},{key:'negative',label:'Negativas',tone:'text-rose-200'}]
   const unknown=items.filter(item=>category(item)==='unknown').length
@@ -184,11 +203,11 @@ export default function AnalystReviews({start,end,analystId,onAnalyze,loadingTic
     {data&&<>
       {!filtered.length?<p className="mt-4 text-sm text-slate-400">Nenhuma avaliação neste filtro.</p>:<div className="mt-4 space-y-3">{filtered.slice(page*20,page*20+20).map(item=><div key={item.ticket_id} className="rounded-lg border border-white/10 bg-slate-950/35 p-3">
         <div className="flex flex-wrap items-center justify-between gap-3"><div><strong>#{item.ticket_number}</strong><span className="ml-3">{scoreFromOriginalLabel(item.original_label)!==null?<RatingStars label={item.original_label}/>:<span className="text-xs text-slate-400">{item.original_label||'Nota original indisponível'}</span>}</span><p className="mt-1 text-xs text-slate-500">{new Date(item.rated_at).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'})}</p></div>
-        <button type="button" className="small-button" aria-expanded={open===item.ticket_id} onClick={()=>{const next=open===item.ticket_id?null:item.ticket_id;setConversation([]);setConversationError('');setPriorityStatus('');setOpening(Boolean(next));setOpen(next);if(next&&item.can_analyze&&item.analysis_available&&['positive','negative'].includes(category(item)))onAnalyze(next)}}>{open===item.ticket_id?'Fechar ticket':'Abrir ticket'}</button></div>
+        <button type="button" className="small-button" aria-expanded={open===item.ticket_id} onClick={()=>{const next=open===item.ticket_id?null:item.ticket_id;setConversation([]);setConversationError('');setNeutralExisting(false);setOpening(Boolean(next));setOpen(next);if(next&&item.can_analyze&&item.analysis_available&&['positive','negative'].includes(category(item)))onAnalyze(next)}}>{open===item.ticket_id?'Fechar ticket':'Abrir ticket'}</button></div>
         {open===item.ticket_id&&<div className="mt-4 space-y-4">
           <section aria-label="Parecer do atendimento">
             <h4 className="text-base font-semibold text-slate-100">Parecer do atendimento</h4>
-            {category(item)==='neutral'?<NeutralFeedbackPanel key={start+':'+end+':'+item.ticket_id} start={start} end={end} ticketId={item.ticket_id}/>:category(item)==='unknown'?<p className="mt-2 text-sm text-slate-400">Nota original indisponível.</p>:!item.can_analyze?<p className="mt-2 text-sm text-slate-400">Orientação indisponível: autoria ainda em conferência.</p>:item.analysis_available?(renderAnalysis(item.ticket_id,category(item)==='positive'?'positive':'negative')||<p role="status" className="mt-2 text-sm text-slate-400">{loadingTicketId===item.ticket_id?'Carregando parecer registrado...':'Parecer ainda não carregado.'} {loadingTicketId!==item.ticket_id&&<button className="small-button" type="button" onClick={()=>onAnalyze(item.ticket_id)}>Consultar parecer</button>}</p>):<p role="status" className="mt-2 text-sm text-slate-400">{priorityStatus||'Consultando disponibilidade da análise na fila existente...'}</p>}
+            {category(item)==='neutral'?<><NeutralFeedbackPanel key={start+':'+end+':'+item.ticket_id} start={start} end={end} ticketId={item.ticket_id} onExisting={setNeutralExisting}/>{item.can_analyze&&!neutralExisting&&<RequestedReadingPanel key={'request:'+item.ticket_id} start={start} end={end} ticketId={item.ticket_id}/>}</>:category(item)==='unknown'?<p className="mt-2 text-sm text-slate-400">Nota original indisponível.</p>:!item.can_analyze?<p className="mt-2 text-sm text-slate-400">Orientação indisponível: autoria ainda em conferência.</p>:item.analysis_available?(renderAnalysis(item.ticket_id,category(item)==='positive'?'positive':'negative')||<p role="status" className="mt-2 text-sm text-slate-400">{loadingTicketId===item.ticket_id?'Carregando parecer registrado...':'Parecer ainda não carregado.'} {loadingTicketId!==item.ticket_id&&<button className="small-button" type="button" onClick={()=>onAnalyze(item.ticket_id)}>Consultar parecer</button>}</p>):<RequestedReadingPanel key={'request:'+item.ticket_id} start={start} end={end} ticketId={item.ticket_id}/>}
           </section>
           <section className="rounded-xl border border-white/10 bg-slate-950/40 p-3" role="region" aria-label={'Conversa do ticket '+item.ticket_number}>
             <h4 className="mb-3 font-semibold text-slate-100">Conversa do atendimento</h4>

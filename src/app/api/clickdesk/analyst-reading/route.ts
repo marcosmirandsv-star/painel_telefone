@@ -1,0 +1,93 @@
+import {ApiError,authorizeClickDeskSessionClient,handle,json} from '@/lib/chat-integration-server'
+import {isChatProductionEnabled} from '@/lib/chat-production-gate'
+import {productionReadAdmin} from '@/lib/clickdesk-final-owner-server'
+import {loadNeutralAuditSource} from '@/lib/neutral-audit-source-server'
+import {hashTranscript,buildAuditRequest,validateAudit} from '@/lib/neutral-intelligent-audit'
+import {requestNeutralAuditModel} from '@/lib/neutral-audit-provider'
+import {preparePilotEvidence} from '@/lib/vision360-activation/evidence'
+import {generateProfessionalReading} from '@/lib/vision360-activation/professional-feedback'
+import {onDemandRating,runAnalystOnDemand} from '@/lib/analyst-on-demand'
+
+export const runtime='nodejs'
+export const maxDuration=300
+const date=(v:unknown):v is string=>typeof v==='string'&&/^20\d\d-\d\d-\d\d$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v+'T12:00:00Z').toISOString().slice(0,10)===v
+
+export async function GET(request:Request){return handle(async()=>{
+ if(!isChatProductionEnabled())throw new ApiError(404,'Análise indisponível.')
+ const access=await authorizeClickDeskSessionClient(request)
+ if(access.isManagement||!access.chatAnalystId)throw new ApiError(403,'Acesso exclusivo do analista.')
+ const params=new URL(request.url).searchParams,ticket=params.get('ticket_id'),start=params.get('start'),end=params.get('end')
+ if([...params.keys()].some(k=>!['ticket_id','start','end'].includes(k)||params.getAll(k).length!==1)||!ticket||!/^\d{1,20}$/.test(ticket)||!date(start)||!date(end)||end<start||Date.parse(end)-Date.parse(start)>31*86400000)throw new ApiError(400,'Solicitação inválida.')
+ const vote=await access.admin.from('clickdesk_official_period_votes').select('source_hash,original_label').eq('ticket_id',ticket).eq('analyst_id',access.chatAnalystId).eq('period_start',start).eq('period_end',end).maybeSingle()
+ if(vote.error)throw new ApiError(503,'Avaliação indisponível.')
+ if(!vote.data||!onDemandRating(vote.data.original_label))throw new ApiError(404,'Avaliação não encontrada.')
+ const admin=productionReadAdmin(),[rating,reading,ledger,pending]=await Promise.all([
+  admin.from('clickdesk_event_ratings').select('source_hash,analyst_id,original_label').eq('ticket_id',ticket).maybeSingle(),
+  admin.from('clickdesk_analyst_readings').select('status,result').eq('ticket_id',ticket).eq('source_hash',vote.data.source_hash).eq('analyst_id',access.chatAnalystId).maybeSingle(),
+  admin.from('clickdesk_final_ticket_ledger').select('analyst_id,rating_timestamp_warning').eq('ticket_id',ticket).maybeSingle(),
+  admin.from('clickdesk_final_ticket_pending').select('ticket_id').eq('ticket_id',ticket).maybeSingle(),
+ ])
+ if(rating.error||reading.error||ledger.error||pending.error)throw new ApiError(503,'Análise indisponível.')
+ if(!rating.data||rating.data.analyst_id!==access.chatAnalystId||rating.data.source_hash!==vote.data.source_hash||rating.data.original_label!==vote.data.original_label||!ledger.data||ledger.data.analyst_id!==access.chatAnalystId||ledger.data.rating_timestamp_warning!==false||pending.data)return json({status:'unverified'})
+ return reading.data?.status==='completed'?json({status:'available',analysis:reading.data.result}):json({status:reading.data?.status??'unavailable'})
+})}
+
+export async function POST(request:Request){return handle(async()=>{
+ if(!isChatProductionEnabled())throw new ApiError(404,'Análise indisponível.')
+ const access=await authorizeClickDeskSessionClient(request)
+ if(access.isManagement||!access.chatAnalystId)throw new ApiError(403,'Acesso exclusivo do analista.')
+ const body=await request.json().catch(()=>null)
+ if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(k=>!['ticket_id','start','end'].includes(k)))throw new ApiError(400,'Solicitação inválida.')
+ const {ticket_id:ticket,start,end}=body
+ if(typeof ticket!=='string'||!/^\d{1,20}$/.test(ticket)||!date(start)||!date(end)||end<start||Date.parse(end)-Date.parse(start)>31*86400000)throw new ApiError(400,'Solicitação inválida.')
+ const vote=await access.admin.from('clickdesk_official_period_votes').select('ticket_id,analyst_id,team_id,original_label,source_hash,rated_at,sentiment')
+  .eq('ticket_id',ticket).eq('analyst_id',access.chatAnalystId).eq('period_start',start).eq('period_end',end).maybeSingle()
+ if(vote.error)throw new ApiError(503,'Avaliação indisponível.')
+ if(!vote.data||vote.data.analyst_id!==access.chatAnalystId||!onDemandRating(vote.data.original_label)||!/^[a-f0-9]{64}$/.test(vote.data.source_hash))throw new ApiError(404,'Avaliação não encontrada.')
+ const admin=productionReadAdmin(),v=vote.data
+ const [rating,ledger,pending,person,existing]=await Promise.all([
+  admin.from('clickdesk_event_ratings').select('analyst_id,team_id,original_label,source_hash,rated_at,sentiment').eq('ticket_id',ticket).maybeSingle(),
+  admin.from('clickdesk_final_ticket_ledger').select('analyst_id,team_id,satisfaction_label,rating_timestamp_warning').eq('ticket_id',ticket).maybeSingle(),
+  admin.from('clickdesk_final_ticket_pending').select('ticket_id').eq('ticket_id',ticket).maybeSingle(),
+  admin.from('chat_analysts').select('name').eq('id',access.chatAnalystId).maybeSingle(),
+  admin.from('clickdesk_analyst_readings').select('status,result').eq('ticket_id',ticket).eq('source_hash',v.source_hash).eq('analyst_id',access.chatAnalystId).maybeSingle(),
+ ])
+ if(rating.error||ledger.error||pending.error||person.error||existing.error)throw new ApiError(503,'Não foi possível verificar o atendimento.')
+ const r=rating.data,l=ledger.data
+ if(!r||!l||pending.data||r.analyst_id!==v.analyst_id||r.team_id!==v.team_id||r.source_hash!==v.source_hash||r.original_label!==v.original_label||r.rated_at!==v.rated_at||r.sentiment!==v.sentiment||l.analyst_id!==v.analyst_id||l.team_id!==v.team_id||l.satisfaction_label!==v.sentiment||l.rating_timestamp_warning!==false||!person.data?.name)throw new ApiError(409,'Autoria ou avaliação em conferência.')
+ if(onDemandRating(v.original_label)==='neutral'){
+  const saved=await admin.from('clickdesk_neutral_audit_reports').select('report').eq('ticket_id',ticket).eq('source_hash',v.source_hash).eq('status','completed').order('id',{ascending:false}).limit(1).maybeSingle()
+  if(saved.error)throw new ApiError(503,'Análise anterior indisponível.')
+  if(saved.data?.report){
+   const report=saved.data.report
+   return json({status:'available',analysis:{category:'neutral',context:report.context,cause:report.classification?.primary_cause,responsibility:report.responsibilities?.analyst,actions:Array.isArray(report.actions)?report.actions.filter((a:{owner?:string})=>a.owner?.toLocaleLowerCase('pt-BR')==='analista').map((a:{action?:string})=>a.action):[],opinion:report.final_opinion}})
+  }
+ }
+ if(existing.data?.status==='completed')return json({status:'available',analysis:existing.data.result})
+ const source=await loadNeutralAuditSource(ticket)
+ if(!source.referenceComparison.all_reference_messages_equivalent)throw new ApiError(409,'Conversa ainda não verificada.')
+ const transcriptHash=hashTranscript(source.transcript),kind=onDemandRating(v.original_label)!
+ const outcome=await runAnalystOnDemand({
+  resolve:async()=>({rating:kind,evidence:source}),
+  claim:async()=>{const c=await admin.rpc('claim_analyst_reading',{p_ticket:ticket,p_hash:v.source_hash,p_analyst:access.chatAnalystId,p_transcript_hash:transcriptHash});if(c.error)throw new ApiError(503,'Não foi possível reservar a análise.');return c.data},
+  generate:async(evidence,classification)=>{
+   const key=process.env.GOOGLE_API_KEY??process.env.GEMINI_API_KEY,model=process.env.GEMINI_MODEL??'gemini-3.5-flash-lite'
+   if(!key||!/^[a-zA-Z0-9.-]{1,100}$/.test(model))throw Error('provider_unavailable')
+   if(classification==='neutral'){
+    const response=await requestNeutralAuditModel('https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(model)+':generateContent',key,buildAuditRequest({transcript:evidence.transcript,analyst:person.data!.name,ratedAt:v.rated_at}).body)
+    const payload=await response.json(),candidate=payload?.candidates?.[0]
+    if(candidate?.finishReason!=='STOP')throw Error('provider_incomplete')
+    const text=(candidate.content?.parts??[]).filter((p:{thought?:boolean})=>!p.thought).map((p:{text?:string})=>p.text??'').join('')
+    const report=validateAudit(JSON.parse(text),evidence.transcript,evidence.messages)
+    return {category:'neutral',context:report.context,cause:report.classification.primary_cause,responsibility:report.responsibilities.analyst,actions:report.actions.filter(a=>a.owner.toLocaleLowerCase('pt-BR')==='analista').map(a=>a.action),opinion:report.final_opinion}
+   }
+   const messages=evidence.messages.map(m=>({id:m.id,created_at:m.createdAt,author:{name:m.author,type:m.authorType},visibility:m.visibility,body:m.text,attachments:[]}))
+   const prepared=preparePilotEvidence({messages,ratedAt:v.rated_at,analystName:person.data!.name,historyComplete:true})
+   if(!prepared.ready)throw Error('evidence_unavailable')
+   return {category:classification,feedback:await generateProfessionalReading(prepared,key,model,fetch,Date.now()+120000)}
+  },
+  finish:async(token,result)=>{const current=await loadNeutralAuditSource(ticket);if(!current.referenceComparison.all_reference_messages_equivalent||hashTranscript(current.transcript)!==transcriptHash)return false;const saved=await admin.rpc('finish_analyst_reading',{p_ticket:ticket,p_hash:v.source_hash,p_token:token,p_transcript_hash:transcriptHash,p_result:result,p_error:null});return !saved.error&&saved.data===true},
+  fail:async(token,errorCode)=>{await admin.rpc('finish_analyst_reading',{p_ticket:ticket,p_hash:v.source_hash,p_token:token,p_transcript_hash:transcriptHash,p_result:null,p_error:errorCode??'terminal'})},
+ })
+ return json(outcome)
+})}
