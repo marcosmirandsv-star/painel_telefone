@@ -7,6 +7,7 @@ import {requestNeutralAuditModel} from '@/lib/neutral-audit-provider'
 import {preparePilotEvidence} from '@/lib/vision360-activation/evidence'
 import {generateProfessionalReading} from '@/lib/vision360-activation/professional-feedback'
 import {onDemandRating,runAnalystOnDemand,retryableProviderError} from '@/lib/analyst-on-demand'
+import {verifyAnalystDirectSource} from '@/lib/analyst-direct-source-server'
 
 export const runtime='nodejs'
 export const maxDuration=300
@@ -18,17 +19,23 @@ export async function GET(request:Request){return handle(async()=>{
  if(access.isManagement||!access.chatAnalystId)throw new ApiError(403,'Acesso exclusivo do analista.')
  const params=new URL(request.url).searchParams,ticket=params.get('ticket_id'),start=params.get('start'),end=params.get('end')
  if([...params.keys()].some(k=>!['ticket_id','start','end'].includes(k)||params.getAll(k).length!==1)||!ticket||!/^\d{1,20}$/.test(ticket)||!date(start)||!date(end)||end<start||Date.parse(end)-Date.parse(start)>31*86400000)throw new ApiError(400,'Solicitação inválida.')
- const vote=await access.admin.from('clickdesk_official_period_votes').select('source_hash,original_label').eq('ticket_id',ticket).eq('analyst_id',access.chatAnalystId).eq('period_start',start).eq('period_end',end).maybeSingle()
+ const vote=await access.admin.from('clickdesk_official_period_votes').select('ticket_id,analyst_id,team_id,source_hash,original_label,rated_at,sentiment').eq('ticket_id',ticket).eq('analyst_id',access.chatAnalystId).eq('period_start',start).eq('period_end',end).maybeSingle()
  if(vote.error)throw new ApiError(503,'Avaliação indisponível.')
  if(!vote.data||!onDemandRating(vote.data.original_label))throw new ApiError(404,'Avaliação não encontrada.')
  const admin=productionReadAdmin(),[rating,reading,ledger,pending]=await Promise.all([
-  admin.from('clickdesk_event_ratings').select('source_hash,analyst_id,original_label').eq('ticket_id',ticket).maybeSingle(),
+  admin.from('clickdesk_event_ratings').select('source_hash,analyst_id,team_id,original_label,rated_at,sentiment').eq('ticket_id',ticket).maybeSingle(),
   admin.from('clickdesk_analyst_readings').select('status,result').eq('ticket_id',ticket).eq('source_hash',vote.data.source_hash).eq('analyst_id',access.chatAnalystId).maybeSingle(),
   admin.from('clickdesk_final_ticket_ledger').select('analyst_id,rating_timestamp_warning').eq('ticket_id',ticket).maybeSingle(),
   admin.from('clickdesk_final_ticket_pending').select('ticket_id').eq('ticket_id',ticket).maybeSingle(),
  ])
  if(rating.error||reading.error||ledger.error||pending.error)throw new ApiError(503,'Análise indisponível.')
- if(!rating.data||rating.data.analyst_id!==access.chatAnalystId||rating.data.source_hash!==vote.data.source_hash||rating.data.original_label!==vote.data.original_label||!ledger.data||ledger.data.analyst_id!==access.chatAnalystId||ledger.data.rating_timestamp_warning!==false||pending.data)return json({status:'unverified'})
+ if(!rating.data||rating.data.analyst_id!==access.chatAnalystId||rating.data.team_id!==vote.data.team_id||rating.data.source_hash!==vote.data.source_hash||rating.data.original_label!==vote.data.original_label||rating.data.sentiment!==vote.data.sentiment||rating.data.rated_at!==vote.data.rated_at||pending.data||ledger.data&&(ledger.data.analyst_id!==access.chatAnalystId||ledger.data.rating_timestamp_warning!==false))return json({status:'unverified'})
+ if(!ledger.data&&reading.data?.status==='completed'){
+  const roster=await admin.from('chat_analysts').select('id,name,team_id,active')
+  if(roster.error)throw new ApiError(503,'Cadastro de analistas indisponível.')
+  const verified=await verifyAnalystDirectSource(vote.data,(roster.data??[]).filter(p=>p.active===true).map(p=>({id:p.id,name:p.name,team_id:p.team_id})))
+  if(!verified.ok)return json({status:'unverified'})
+ }
  return reading.data?.status==='completed'?json({status:'available',analysis:reading.data.result}):json({status:reading.data?.status??'unavailable'})
 })}
 
@@ -54,7 +61,21 @@ export async function POST(request:Request){return handle(async()=>{
  ])
  if(rating.error||ledger.error||pending.error||person.error||existing.error)throw new ApiError(503,'Não foi possível verificar o atendimento.')
  const r=rating.data,l=ledger.data
- if(!r||!l||pending.data||r.analyst_id!==v.analyst_id||r.team_id!==v.team_id||r.source_hash!==v.source_hash||r.original_label!==v.original_label||r.rated_at!==v.rated_at||r.sentiment!==v.sentiment||l.analyst_id!==v.analyst_id||l.team_id!==v.team_id||l.satisfaction_label!==v.sentiment||l.rating_timestamp_warning!==false||!person.data?.name)throw new ApiError(409,'Autoria ou avaliação em conferência.')
+ if(!r||pending.data||r.analyst_id!==v.analyst_id||r.team_id!==v.team_id||r.source_hash!==v.source_hash||r.original_label!==v.original_label||r.rated_at!==v.rated_at||r.sentiment!==v.sentiment||!person.data?.name||l&&(l.analyst_id!==v.analyst_id||l.team_id!==v.team_id||l.satisfaction_label!==v.sentiment||l.rating_timestamp_warning!==false))throw new ApiError(409,'Autoria ou avaliação em conferência.')
+ const verifySource=async()=>{
+  const roster=await admin.from('chat_analysts').select('id,name,team_id,active')
+  if(roster.error)throw new ApiError(503,'Cadastro de analistas indisponível.')
+  const people=(roster.data??[]).filter(p=>p.active===true).map(p=>({id:p.id,name:p.name,team_id:p.team_id}))
+  const proof=await verifyAnalystDirectSource(v,people)
+  if(!proof.ok)throw new ApiError(409,'Autoria ou avaliação em conferência.')
+  return proof
+ }
+ const directProof=!l?await verifySource():null
+ if(directProof){
+  const verified=directProof,p=verified.proof
+  const saved=await admin.from('clickdesk_analyst_direct_evidence').upsert({ticket_id:ticket,source_hash:v.source_hash,analyst_id:v.analyst_id,team_id:v.team_id,original_label:v.original_label,sentiment:v.sentiment,rated_at:v.rated_at,source_version:p.sourceVersion,last_message_id:verified.owner.message_id,last_public_at:p.lastMessageAt,exact_rated_at:p.cutoff,closed_at:p.closedAt,verified_until:new Date(Date.now()+300000).toISOString()},{onConflict:'ticket_id,source_hash'})
+  if(saved.error)throw new ApiError(503,'Não foi possível confirmar a autoria.')
+ }
  if(onDemandRating(v.original_label)==='neutral'){
   const saved=await admin.from('clickdesk_neutral_audit_reports').select('report').eq('ticket_id',ticket).eq('source_hash',v.source_hash).eq('status','completed').order('id',{ascending:false}).limit(1).maybeSingle()
   if(saved.error)throw new ApiError(503,'Análise anterior indisponível.')
@@ -88,12 +109,12 @@ export async function POST(request:Request){return handle(async()=>{
    if(!prepared.ready)throw Error('evidence_unavailable')
    return {category:classification,feedback:await generateProfessionalReading(prepared,key,model,fetch,Date.now()+120000)}
   },
-  finish:async(token,result)=>{const current=await loadNeutralAuditSource(ticket);if(!current.referenceComparison.all_reference_messages_equivalent||hashTranscript(current.transcript)!==transcriptHash)return false;const saved=await admin.rpc('finish_analyst_reading',{p_ticket:ticket,p_hash:v.source_hash,p_token:token,p_transcript_hash:transcriptHash,p_result:result,p_error:null});return !saved.error&&saved.data===true},
+  finish:async(token,result)=>{const current=await loadNeutralAuditSource(ticket);if(!current.referenceComparison.all_reference_messages_equivalent||hashTranscript(current.transcript)!==transcriptHash)return false;if(directProof){try{const latest=await verifySource();if(JSON.stringify(latest.proof)!==JSON.stringify(directProof.proof)||latest.owner.message_id!==directProof.owner.message_id)return false}catch{return false}}const saved=await admin.rpc('finish_analyst_reading',{p_ticket:ticket,p_hash:v.source_hash,p_token:token,p_transcript_hash:transcriptHash,p_result:result,p_error:null});return !saved.error&&saved.data===true},
   fail:async(token,errorCode)=>{await admin.rpc('finish_analyst_reading',{p_ticket:ticket,p_hash:v.source_hash,p_token:token,p_transcript_hash:transcriptHash,p_result:null,p_error:errorCode??'terminal'})},
  })
  return json(outcome)
  } catch(error) {
-  if(retryableProviderError(error))throw new ApiError(503,'O serviço de IA está temporariamente indisponível. Uma nova tentativa poderá ser feita após cinco minutos, respeitando o limite de três tentativas por atendimento.')
+  if(retryableProviderError(error))throw new ApiError(503,'O serviço de IA está temporariamente indisponível. Uma nova tentativa poderá ser feita após cinco minutos; após três tentativas, aguarde 24 horas.')
   throw error
  }
 })}

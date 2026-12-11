@@ -30,11 +30,11 @@ function harness({environment='producao',capture=true,management=false,emptyTran
   return {post:(body:unknown)=>POST(new Request('https://example.test/api',{method:'POST',body:JSON.stringify(body)})),runOctober:()=>GET(new Request('https://example.test/api?start=2026-10-01&end=2026-10-31')),run:(query='')=>GET(new Request('https://example.test/api?start=2026-11-01&end=2026-11-11'+query)),stats:()=>({fetches,queries,priorities})}
 }
 
-test('notas originais próprias incluem neutro como ruim e preservam elegibilidade de autoria',async()=>{
+test('avaliações próprias sem ledger permitem solicitar verificação antes da análise',async()=>{
   const h=harness(),response=await h.run(),data=await response.json()
   assert.equal(response.status,200);assert.deepEqual(data.totals,{total:2,positive:1,negative:1})
   assert.deepEqual(data.items.map((item:{ticket_id:string})=>item.ticket_id),['100','101'])
-  assert.equal(data.items[0].can_analyze,true);assert.equal(data.items[1].can_analyze,false)
+  assert.equal(data.items[0].can_analyze,true);assert.equal(data.items[1].can_analyze,true)
   assert.equal(h.stats().fetches,0)
 })
 test('outro analista e ambiente de homologação são recusados antes de consultar tickets',async()=>{
