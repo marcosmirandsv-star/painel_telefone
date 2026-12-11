@@ -21,7 +21,7 @@ function setup(own=true){
  const runtime=runInNewContext(compiled+'\n({POST})',{ApiError,URL,Date,Set,Response,AbortSignal,fetch:async()=>Response.json({}),isChatProductionEnabled:()=>true,
   authorizeClickDeskSessionClient:async()=>({isManagement:false,chatAnalystId:own?analyst:'other',admin}),productionReadAdmin:()=>admin,
   handle:async(fn:()=>Promise<Response>)=>{try{return await fn()}catch(error){return Response.json({error:(error as Error).message},{status:(error as ApiError).status||503})}},json:Response.json,
-  verifyAnalystDirectSource:async()=>({ok:true,owner:{message_id:'m1'},proof:{sourceVersion:'v1',lastMessageAt:'2026-12-11T14:19:00Z',cutoff:'2026-12-11T14:20:50Z',closedAt:'2026-12-11T14:20:30Z'}}),
+  verifyAnalystDirectSource:async()=>({ok:true,owner:{message_id:'m1'},structuredSource:()=>({transcript:'verified',referenceComparison:{all_reference_messages_equivalent:true},messages:[]}),proof:{sourceVersion:'v1',lastMessageAt:'2026-12-11T14:19:00Z',cutoff:'2026-12-11T14:20:50Z',closedAt:'2026-12-11T14:20:30Z'}}),
   loadNeutralAuditSource:async()=>({transcript:'verified',referenceComparison:{all_reference_messages_equivalent:true},messages:[]}),hashTranscript:()=>hash,
   preparePilotEvidence:()=>({ready:true}),generateProfessionalReading:async()=>{calls++;if(calls===1)throw Error('professional_provider_http_503');return {context:{text:'parecer'},maintain:[],improve:[],next_steps:[]}},
   onDemandRating,runAnalystOnDemand,retryableProviderError,process:{env:{GEMINI_API_KEY:'mock',CX360_MODEL:'mock'}},
