@@ -43,3 +43,13 @@ test('503 temporário permite recuperação, preserva parecer e reutiliza sem no
  assert.deepEqual(await runAnalystOnDemand(deps),{status:'available',analysis:'Parecer validado'})
  assert.deepEqual(await runAnalystOnDemand(deps),{status:'available',analysis:'Parecer validado'});assert.equal(calls,2)
 })
+
+test('ciclo reaberto preserva autor da avaliação anterior',()=>{
+ const x=fixture(),later={...x.history.messages[0],id:'2',created_at:'2026-12-11T14:23:00.000Z',author:{id:5,name:'Paulo Victor'}}
+ x.people.push({id:'other',name:'Paulo Victor',team_id:'team'})
+ x.history.messages.push(later);x.history.ticket.messages=[...x.history.messages];x.history.ticket.updated_at='2026-12-11T14:24:00.000Z';x.history.ticket.closed_at='2026-12-11T14:24:00.000Z'
+ x.history.events.push({id:'reopen',field:'status',created_at:'2026-12-11T14:22:00.000Z',old:'closed',new:'open',actor_type:'agent',actor:{name:'Paulo Victor'}},{id:'close2',field:'status',created_at:'2026-12-11T14:24:00.000Z',old:'open',new:'closed',actor_type:'agent',actor:{name:'Paulo Victor'}})
+ x.last=structuredClone(x.history.ticket)
+ const proof=proveAnalystDirectEvidence(x);assert.equal(proof.ok,true);if(proof.ok){assert.equal(proof.historicalCycle,true);assert.equal(proof.owner.analyst_id,'analyst')}
+ x.history.events=x.history.events.filter(e=>e.id!=='close');assert.equal(proveAnalystDirectEvidence(x).ok,false)
+})
