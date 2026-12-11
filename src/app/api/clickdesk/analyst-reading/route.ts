@@ -72,7 +72,8 @@ export async function POST(request:Request){return handle(async()=>{
   resolve:async()=>({rating:kind,evidence:source}),
   claim:async()=>{const c=await admin.rpc('claim_analyst_reading',{p_ticket:ticket,p_hash:v.source_hash,p_analyst:access.chatAnalystId,p_transcript_hash:transcriptHash});if(c.error)throw new ApiError(503,'Não foi possível reservar a análise.');return c.data},
   generate:async(evidence,classification)=>{
-   const key=process.env.GOOGLE_API_KEY??process.env.GEMINI_API_KEY,model=process.env.GEMINI_MODEL??'gemini-3.5-flash-lite'
+   const key=classification==='neutral'?(process.env.GOOGLE_API_KEY??process.env.GEMINI_API_KEY):process.env.GEMINI_API_KEY
+   const model=classification==='neutral'?(process.env.GEMINI_MODEL??'gemini-3.5-flash-lite'):(process.env.CX360_MODEL?.trim()||'gemini-3.5-flash-lite')
    if(!key||!/^[a-zA-Z0-9.-]{1,100}$/.test(model))throw Error('provider_unavailable')
    if(classification==='neutral'){
     const response=await requestNeutralAuditModel('https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(model)+':generateContent',key,buildAuditRequest({transcript:evidence.transcript,analyst:person.data!.name,ratedAt:v.rated_at}).body)
