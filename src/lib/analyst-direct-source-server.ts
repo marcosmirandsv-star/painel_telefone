@@ -2,6 +2,7 @@ import 'server-only'
 import {readTicketHistory} from './clickdesk-final-owner-server'
 import {object,text,type Person} from './clickdesk-final-owner'
 import {proveAnalystDirectEvidence} from './analyst-direct-evidence'
+import {verifiedAnalystStructuredSource} from './analyst-structured-source'
 
 type Rating={ticket_id:string;analyst_id:string;team_id:string;original_label:string;sentiment:string;source_hash:string;rated_at:string}
 /** Read-only source verification. Never changes the consolidated ledger. */
@@ -17,5 +18,7 @@ export async function verifyAnalystDirectSource(rating:Rating,people:Person[]){
  const raw=object(await get('/tickets/'+encodeURIComponent(rating.ticket_id)))
  const last=object(raw.ticket||raw.data||raw)
  if(text(last.id)!==rating.ticket_id)return {ok:false as const,reason:'ticket_mismatch'}
- return proveAnalystDirectEvidence({rating,people,history,last})
+ const verified=proveAnalystDirectEvidence({rating,people,history,last})
+ if(!verified.ok)return verified
+ return {...verified,structuredSource:()=>verifiedAnalystStructuredSource(history.ticket,last,history.messages,rating.ticket_id)}
 }

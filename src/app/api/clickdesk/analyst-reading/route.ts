@@ -70,8 +70,9 @@ export async function POST(request:Request){return handle(async()=>{
   if(!proof.ok)throw new ApiError(409,'Autoria ou avaliação em conferência.')
   return proof
  }
- const directProof=!l?await verifySource():null
- if(directProof){
+ const kind=onDemandRating(v.original_label)!
+ const directProof=!l||kind!=='neutral'?await verifySource():null
+ if(directProof&&!l){
   const verified=directProof,p=verified.proof
   const saved=await admin.from('clickdesk_analyst_direct_evidence').upsert({ticket_id:ticket,source_hash:v.source_hash,analyst_id:v.analyst_id,team_id:v.team_id,original_label:v.original_label,sentiment:v.sentiment,rated_at:v.rated_at,source_version:p.sourceVersion,last_message_id:verified.owner.message_id,last_public_at:p.lastMessageAt,exact_rated_at:p.cutoff,closed_at:p.closedAt,verified_until:new Date(Date.now()+300000).toISOString()},{onConflict:'ticket_id,source_hash'})
   if(saved.error)throw new ApiError(503,'Não foi possível confirmar a autoria.')
@@ -85,9 +86,13 @@ export async function POST(request:Request){return handle(async()=>{
   }
  }
  if(existing.data?.status==='completed')return json({status:'available',analysis:existing.data.result})
- const source=await loadNeutralAuditSource(ticket)
+ const readSource=async()=>{
+  if(kind==='neutral')return loadNeutralAuditSource(ticket)
+  try{return (await verifySource()).structuredSource()}catch{throw new ApiError(409,'Conteúdo estruturado da conversa ainda não verificado.')}
+ }
+ const source=kind!=='neutral'&&directProof?(()=>{try{return directProof.structuredSource()}catch{throw new ApiError(409,'Conteúdo estruturado da conversa ainda não verificado.')}})():await readSource()
  if(!source.referenceComparison.all_reference_messages_equivalent)throw new ApiError(409,'Conversa ainda não verificada.')
- const transcriptHash=hashTranscript(source.transcript),kind=onDemandRating(v.original_label)!
+ const transcriptHash=hashTranscript(source.transcript)
  try {
  const outcome=await runAnalystOnDemand({
   resolve:async()=>({rating:kind,evidence:source}),
@@ -105,11 +110,11 @@ export async function POST(request:Request){return handle(async()=>{
     return {category:'neutral',context:report.context,cause:report.classification.primary_cause,responsibility:report.responsibilities.analyst,actions:report.actions.filter(a=>a.owner.toLocaleLowerCase('pt-BR')==='analista').map(a=>a.action),opinion:report.final_opinion}
    }
    const messages=evidence.messages.map(m=>({id:m.id,created_at:m.createdAt,author:{name:m.author,type:m.authorType},visibility:m.visibility,body:m.text,attachments:[]}))
-   const prepared=preparePilotEvidence({messages,ratedAt:v.rated_at,analystName:person.data!.name,historyComplete:true})
+   const prepared=preparePilotEvidence({messages,ratedAt:v.rated_at,analystName:person.data!.name,historyComplete:true,verifiedExactCutoff:directProof?.proof.cutoff})
    if(!prepared.ready)throw Error('evidence_unavailable')
    return {category:classification,feedback:await generateProfessionalReading(prepared,key,model,fetch,Date.now()+120000)}
   },
-  finish:async(token,result)=>{const current=await loadNeutralAuditSource(ticket);if(!current.referenceComparison.all_reference_messages_equivalent||hashTranscript(current.transcript)!==transcriptHash)return false;if(directProof){try{const latest=await verifySource();if(JSON.stringify(latest.proof)!==JSON.stringify(directProof.proof)||latest.owner.message_id!==directProof.owner.message_id)return false}catch{return false}}const saved=await admin.rpc('finish_analyst_reading',{p_ticket:ticket,p_hash:v.source_hash,p_token:token,p_transcript_hash:transcriptHash,p_result:result,p_error:null});return !saved.error&&saved.data===true},
+  finish:async(token,result)=>{const current=await readSource();if(!current.referenceComparison.all_reference_messages_equivalent||hashTranscript(current.transcript)!==transcriptHash)return false;if(directProof){try{const latest=await verifySource();if(JSON.stringify(latest.proof)!==JSON.stringify(directProof.proof)||latest.owner.message_id!==directProof.owner.message_id)return false}catch{return false}}const saved=await admin.rpc('finish_analyst_reading',{p_ticket:ticket,p_hash:v.source_hash,p_token:token,p_transcript_hash:transcriptHash,p_result:result,p_error:null});return !saved.error&&saved.data===true},
   fail:async(token,errorCode)=>{await admin.rpc('finish_analyst_reading',{p_ticket:ticket,p_hash:v.source_hash,p_token:token,p_transcript_hash:transcriptHash,p_result:null,p_error:errorCode??'terminal'})},
  })
  return json(outcome)
