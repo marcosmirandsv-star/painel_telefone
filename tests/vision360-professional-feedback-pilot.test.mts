@@ -77,3 +77,26 @@ test('professional worker consumes a stored snapshot without any ClickDesk reque
  const result=await runActivation({ids:['demo'],allowlist:['demo'],store,env:{GEMINI_API_KEY:'fixture',GEMINI_MODEL:'gemini-3.5-flash-lite'},fetchImpl,textOnly:true,professionalOnly:true})
  assert.equal(record(result.results[0]).status,'done',JSON.stringify(result));assert.equal(calls,1);assert.equal(sourceCalls,0);assert.equal(reads,2);assert.equal(saved.length,1);assert.equal(failures.length,0)
 })
+
+import {generateProfessionalReading} from '../src/lib/vision360-activation/professional-feedback.ts'
+import {requestNeutralAuditModel} from '../src/lib/neutral-audit-provider.ts'
+test('individual professional reading uses shared neutral transport and keeps professional JSON schema',async()=>{
+ let calls=0
+ const fetcher:typeof fetch=async(input,init)=>{
+  calls++;assert.match(String(input),/models\/neutral-model:generateContent$/)
+  assert.equal(new Headers(init?.headers).get('x-goog-api-key'),'neutral-key')
+  const body=JSON.parse(String(init?.body))
+  assert.deepEqual(body.generationConfig.responseJsonSchema,professionalFeedbackSchema(prepared))
+  assert.match(body.contents[0].parts[0].text,/mentor de qualidade/)
+  if(calls===1)return new Response(null,{status:503,headers:{'retry-after':'0'}})
+  return Response.json({candidates:[{finishReason:'STOP',content:{parts:[{text:JSON.stringify(raw)}]}}]})
+ }
+ const result=await generateProfessionalReading(prepared,'neutral-key','neutral-model',fetcher,Date.now()+10000,requestNeutralAuditModel)
+ assert.equal(calls,2);assert.equal(result.maintain[0].evidence[0].message_id,'2')
+})
+test('shared transport preserves professional retryable error and does not retry long Retry-After',async()=>{
+ let calls=0
+ const fetcher:typeof fetch=async()=>{calls++;return new Response(null,{status:503,headers:{'retry-after':'60'}})}
+ await assert.rejects(generateProfessionalReading(prepared,'neutral-key','neutral-model',fetcher,Date.now()+10000,requestNeutralAuditModel),/professional_provider_http_503/)
+ assert.equal(calls,1)
+})

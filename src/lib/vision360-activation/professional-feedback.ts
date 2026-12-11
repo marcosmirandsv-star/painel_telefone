@@ -86,10 +86,15 @@ export async function runProfessionalPilot(ctx:Record<string,unknown>,env:Record
 }
 
 /** Same model, prompt and validation approved in the single-ticket pilot. */
-export async function generateProfessionalReading(prepared:PreparedEvidence,key:string,model:string,fetcher:typeof fetch,deadline:number){
+export async function generateProfessionalReading(prepared:PreparedEvidence,key:string,model:string,fetcher:typeof fetch,deadline:number,requestModel?:(url:string,key:string,body:string,transport:typeof fetch,deadline:number)=>Promise<Response>){
  if(!prepared.ready||!key||!/^[a-zA-Z0-9.-]{1,100}$/.test(model))throw Error('professional_configuration_unavailable')
  if(deadline<=Date.now())throw Error('professional_timeout')
- const response=await fetcher('https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(model)+':generateContent',{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key},signal:AbortSignal.timeout(Math.min(90000,deadline-Date.now())),body:JSON.stringify({contents:[{role:'user',parts:[{text:professionalPrompt(prepared)}]}],generationConfig:{responseMimeType:'application/json',responseJsonSchema:professionalFeedbackSchema(prepared),maxOutputTokens:5000}})})
+ const url='https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(model)+':generateContent'
+ const body=JSON.stringify({contents:[{role:'user',parts:[{text:professionalPrompt(prepared)}]}],generationConfig:{responseMimeType:'application/json',responseJsonSchema:professionalFeedbackSchema(prepared),maxOutputTokens:5000}})
+ const response=await (requestModel?requestModel(url,key,body,fetcher,deadline).catch(error=>{
+  if(error instanceof Error&&/^provider_http_\d{3}$/.test(error.message))throw Error('professional_'+error.message)
+  throw error
+ }):fetcher(url,{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key},signal:AbortSignal.timeout(Math.min(90000,deadline-Date.now())),body}))
  if(!response.ok)throw Error('professional_provider_http_'+response.status)
  const payload=record(await response.json()),candidate=record(Array.isArray(payload.candidates)?payload.candidates[0]:null)
  if(candidate.finishReason!=='STOP')throw Error('professional_provider_incomplete')
