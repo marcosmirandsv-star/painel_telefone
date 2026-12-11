@@ -6,7 +6,7 @@ import {hashTranscript,buildAuditRequest,validateAudit} from '@/lib/neutral-inte
 import {requestNeutralAuditModel} from '@/lib/neutral-audit-provider'
 import {preparePilotEvidence} from '@/lib/vision360-activation/evidence'
 import {generateProfessionalReading} from '@/lib/vision360-activation/professional-feedback'
-import {onDemandRating,runAnalystOnDemand} from '@/lib/analyst-on-demand'
+import {onDemandRating,runAnalystOnDemand,retryableProviderError} from '@/lib/analyst-on-demand'
 
 export const runtime='nodejs'
 export const maxDuration=300
@@ -67,6 +67,7 @@ export async function POST(request:Request){return handle(async()=>{
  const source=await loadNeutralAuditSource(ticket)
  if(!source.referenceComparison.all_reference_messages_equivalent)throw new ApiError(409,'Conversa ainda não verificada.')
  const transcriptHash=hashTranscript(source.transcript),kind=onDemandRating(v.original_label)!
+ try {
  const outcome=await runAnalystOnDemand({
   resolve:async()=>({rating:kind,evidence:source}),
   claim:async()=>{const c=await admin.rpc('claim_analyst_reading',{p_ticket:ticket,p_hash:v.source_hash,p_analyst:access.chatAnalystId,p_transcript_hash:transcriptHash});if(c.error)throw new ApiError(503,'Não foi possível reservar a análise.');return c.data},
@@ -90,4 +91,8 @@ export async function POST(request:Request){return handle(async()=>{
   fail:async(token,errorCode)=>{await admin.rpc('finish_analyst_reading',{p_ticket:ticket,p_hash:v.source_hash,p_token:token,p_transcript_hash:transcriptHash,p_result:null,p_error:errorCode??'terminal'})},
  })
  return json(outcome)
+ } catch(error) {
+  if(retryableProviderError(error))throw new ApiError(503,'O serviço de IA está temporariamente indisponível. Uma nova tentativa poderá ser feita após cinco minutos, respeitando o limite de três tentativas por atendimento.')
+  throw error
+ }
 })}
