@@ -1,0 +1,45 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {proveAnalystDirectEvidence} from '../src/lib/analyst-direct-evidence.ts'
+import {runAnalystOnDemand,type OnDemandDependencies} from '../src/lib/analyst-on-demand.ts'
+import {readFileSync} from 'node:fs'
+
+function fixture(){
+ const msg={id:'1',created_at:'2026-12-11T14:20:10.000Z',author_type:'agent',author:{id:4,name:'João Pedro Vianey'},visibility:'public',body:'Conversa'}
+ const satisfaction={rating:5,label:'Ótimo',sentiment:'positive',rated_at:'2026-12-11T14:20:59.000Z',history:[{rating:5,sentiment:'positive',rated_at:'2026-12-11T14:20:59.000Z'}]}
+ const first={id:'1157713',status:'closed',updated_at:'2026-12-11T14:21:00.000Z',closed_at:'2026-12-11T14:20:30.000Z',satisfaction,messages:[msg]}
+ const rating={ticket_id:'1157713',analyst_id:'analyst',team_id:'team',original_label:'Ótimo',sentiment:'positive',source_hash:'a'.repeat(64),rated_at:'2026-12-11T14:20:00.000Z'}
+ return {rating,people:[{id:'analyst',name:'João Pedro Vianey',team_id:'team'}],history:{ticket:first,messages:[msg],events:[{id:'close',field:'status',created_at:'2026-12-11T14:20:30.000Z',old:'open',new:'closed',actor_type:'agent',actor:{name:'João Pedro Vianey'}}],complete:true},last:structuredClone(first)}
+}
+test('confirma autoria estruturada sem exigir ledger consolidado',()=>{assert.equal(proveAnalystDirectEvidence(fixture()).ok,true)})
+test('verifica separadamente as cinco notas originais',()=>{
+ for(const [score,label] of [[1,'Péssimo'],[2,'Ruim'],[3,'Neutro'],[4,'Bom'],[5,'Ótimo']] as const){
+  const x=fixture(),sentiment=score>=4?'positive':'negative'
+  x.rating.original_label=label;x.rating.sentiment=sentiment
+  for(const s of [x.history.ticket.satisfaction,x.last.satisfaction]){s.rating=score;s.label=label;s.sentiment=sentiment;s.history[0].rating=score;s.history[0].sentiment=sentiment}
+  assert.equal(proveAnalystDirectEvidence(x).ok,true,label)
+ }
+})
+test('impede atendimento de outro analista',()=>{const x=fixture();x.rating.analyst_id='other';assert.equal(proveAnalystDirectEvidence(x).ok,false)})
+test('texto isolado não substitui evento estruturado de fechamento',()=>{const x=fixture();x.history.events=[];assert.equal(proveAnalystDirectEvidence(x).ok,false)})
+test('bloqueia alteração da avaliação entre as leituras',()=>{const x=fixture();x.last.satisfaction.rating=3;assert.equal(proveAnalystDirectEvidence(x).ok,false)})
+test('migração mantém cota individual independente e permite recuperação após 24 horas',()=>{
+ const sql=readFileSync(new URL('../supabase/migrations/20261211180000_analyst_direct_evidence.sql',import.meta.url),'utf8')
+ assert.match(sql,/x\.updated_at>now\(\)-interval ''24 hours''/)
+ assert.match(sql,/when attempt_count>=3 then 1 else attempt_count\+1 end/)
+ assert.doesNotMatch(sql,/daily_cap|recovery_dispatch/)
+})
+test('503 temporário permite recuperação, preserva parecer e reutiliza sem novo consumo',async()=>{
+ const proof=proveAnalystDirectEvidence(fixture());assert.equal(proof.ok,true)
+ let state:'new'|'failed'|'completed'='new',calls=0,stored='',errorCode:string|null=null
+ const deps:OnDemandDependencies<string,string>={
+  resolve:async()=>proof.ok?{rating:'positive',evidence:'verified'}:null,
+  claim:async()=>state==='completed'?{status:'available',analysis:stored}:{status:'claimed',token:'lease-'+calls},
+  generate:async()=>{calls++;if(calls===1)throw Error('professional_provider_http_503');return 'Parecer validado'},
+  finish:async(_token,result)=>{stored=result;state='completed';return true},
+  fail:async(_token,code)=>{errorCode=code;state='failed'},
+ }
+ await assert.rejects(runAnalystOnDemand(deps));assert.equal(errorCode,'professional_provider_http_503')
+ assert.deepEqual(await runAnalystOnDemand(deps),{status:'available',analysis:'Parecer validado'})
+ assert.deepEqual(await runAnalystOnDemand(deps),{status:'available',analysis:'Parecer validado'});assert.equal(calls,2)
+})
