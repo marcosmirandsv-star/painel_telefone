@@ -5,7 +5,7 @@ import {loadNeutralAuditSource} from '@/lib/neutral-audit-source-server'
 import {hashTranscript,buildAuditRequest,validateAudit} from '@/lib/neutral-intelligent-audit'
 import {requestNeutralAuditModel} from '@/lib/neutral-audit-provider'
 import {preparePilotEvidence} from '@/lib/vision360-activation/evidence'
-import {generateProfessionalReading} from '@/lib/vision360-activation/professional-feedback'
+import {generateAnalystProfessionalReading} from '@/lib/analyst-professional-provider'
 import {onDemandRating,runAnalystOnDemand,retryableProviderError} from '@/lib/analyst-on-demand'
 import {verifyAnalystDirectSource} from '@/lib/analyst-direct-source-server'
 
@@ -112,7 +112,7 @@ export async function POST(request:Request){return handle(async()=>{
    const messages=evidence.messages.map(m=>({id:m.id,created_at:m.createdAt,author:{name:m.author,type:m.authorType},visibility:m.visibility,body:m.text,attachments:[]}))
    const prepared=preparePilotEvidence({messages,ratedAt:v.rated_at,analystName:person.data!.name,historyComplete:true,verifiedExactCutoff:directProof?.proof.cutoff})
    if(!prepared.ready)throw Error('evidence_unavailable')
-   return {category:classification,feedback:await generateProfessionalReading(prepared,key,model,fetch,Date.now()+120000,requestNeutralAuditModel)}
+   return {category:classification,...await generateAnalystProfessionalReading(prepared,key,model,fetch,Date.now()+120000)}
   },
   finish:async(token,result)=>{const current=await readSource();if(!current.referenceComparison.all_reference_messages_equivalent||hashTranscript(current.transcript)!==transcriptHash)return false;if(directProof){try{const latest=await verifySource();if(JSON.stringify(latest.proof)!==JSON.stringify(directProof.proof)||latest.owner.message_id!==directProof.owner.message_id)return false}catch{return false}}const saved=await admin.rpc('finish_analyst_reading',{p_ticket:ticket,p_hash:v.source_hash,p_token:token,p_transcript_hash:transcriptHash,p_result:result,p_error:null});return !saved.error&&saved.data===true},
   fail:async(token,errorCode)=>{await admin.rpc('finish_analyst_reading',{p_ticket:ticket,p_hash:v.source_hash,p_token:token,p_transcript_hash:transcriptHash,p_result:null,p_error:errorCode??'terminal'})},
