@@ -69,7 +69,15 @@ function NeutralFeedbackPanel({start,end,ticketId,onExisting}:{start:string;end:
   </div>
 }
 
-type RequestedReading={category:string;context?:string;cause?:string;responsibility?:string;actions?:string[];opinion?:string;feedback?:{context?:{text:string};maintain?:Array<{observation:string;recommendation:string}>;improve?:Array<{observation:string;recommendation:string}>;next_steps?:Array<{observation:string;recommendation:string}>;limitation?:string}}
+type ReadingEvidence={message_id:string;quote:string}
+type ReadingPractice={observation:string;recommendation:string;evidence?:ReadingEvidence[]}
+type ReadingContext={text:string;evidence?:ReadingEvidence[]}
+type RequestedReading={category:string;context?:string;cause?:string;responsibility?:string;actions?:string[];opinion?:string;feedback?:{context?:ReadingContext;maintain?:ReadingPractice[];improve?:ReadingPractice[];next_steps?:ReadingPractice[];factors?:ReadingContext[];example_phrase?:string;limitation?:string}}
+function ReadingEvidenceDetails({items}:{items?:ReadingEvidence[]}){
+ const visible=Array.isArray(items)?items.filter(item=>typeof item?.quote==='string'&&item.quote.trim()):[]
+ if(!visible.length)return null
+ return <details className="mt-1 text-xs text-slate-400"><summary className="cursor-pointer">Evidências da conversa</summary>{visible.map((item,i)=><blockquote key={i} className="mt-2 whitespace-pre-wrap break-words border-l border-cyan-300/30 pl-3 text-slate-300">{item.quote}</blockquote>)}</details>
+}
 function RequestedReadingPanel({start,end,ticketId}:{start:string;end:string;ticketId:string}){
  const [reading,setReading]=useState<RequestedReading|null>(null),[loading,setLoading]=useState(false),[message,setMessage]=useState('')
  useEffect(()=>{let active=true;const controller=new AbortController();void(async()=>{
@@ -97,12 +105,14 @@ function RequestedReadingPanel({start,end,ticketId}:{start:string;end:string;tic
   {!reading&&<button type="button" className="small-button" disabled={loading} onClick={()=>void analyze()}>{loading?'Analisando atendimento...':'Analisar com IA'}</button>}
   {message&&<p role="status" className="mt-2 text-amber-100">{message}</p>}
   {reading&&<div className="space-y-3 rounded-lg border border-white/10 p-3">
-   {(reading.context||feedback?.context?.text)&&<p><strong>Contexto: </strong>{reading.context||feedback?.context?.text}</p>}
+   {(reading.context||feedback?.context?.text)&&<section className="space-y-1"><h5 className="font-semibold text-slate-100">Contexto</h5><p>{reading.context||feedback?.context?.text}</p>{reading.category!=='neutral'&&<ReadingEvidenceDetails items={feedback?.context?.evidence}/>}</section>
    {reading.cause&&<p><strong>Causa identificada: </strong>{reading.cause}</p>}
    {reading.responsibility&&<p><strong>Participação do analista: </strong>{reading.responsibility}</p>}
    {reading.opinion&&<p>{reading.opinion}</p>}
    {reading.actions?.map((action,i)=><p key={i}>{action}</p>)}
-   {([['Práticas a manter',feedback?.maintain],['Oportunidades de melhoria',feedback?.improve],['Próximos passos',feedback?.next_steps]] as const).map(([title,items])=>items?.length?<section key={title}><strong>{title}</strong>{items.map((item,i)=><p key={i}>{item.observation} {item.recommendation}</p>)}</section>:null)}
+   {([['Práticas a manter',feedback?.maintain],['Oportunidades de melhoria',feedback?.improve],['Próximos passos',feedback?.next_steps]] as const).map(([title,items])=>items?.length?<section key={title} className="space-y-2 border-t border-white/10 pt-3"><h5 className="font-semibold text-slate-100">{title}</h5>{items.map((item,i)=><div key={i} className="space-y-1"><p>{item.observation}</p><p className="text-slate-300"><strong>Orientação: </strong>{item.recommendation}</p>{reading.category!=='neutral'&&<ReadingEvidenceDetails items={item.evidence}/>}</div>)}</section>:null)}
+   {reading.category!=='neutral'&&feedback?.example_phrase?.trim()&&<section className="space-y-1 rounded-lg border border-cyan-300/20 bg-cyan-950/20 p-3"><h5 className="font-semibold text-cyan-100">Exemplo de comunicação</h5><p className="whitespace-pre-wrap break-words">{feedback.example_phrase}</p><p className="text-xs text-slate-400">Sugestão de fala para adaptar ao contexto, não uma mensagem enviada.</p></section>}
+   {reading.category!=='neutral'&&Boolean(feedback?.factors?.length)&&<details className="border-t border-white/10 pt-3"><summary className="cursor-pointer font-semibold text-slate-100">Possíveis fatores da experiência</summary><p className="mt-2 text-xs text-slate-400">Hipóteses contextualizadas, não causas comprovadas da nota.</p>{feedback?.factors?.map((factor,i)=><div key={i} className="mt-2"><p>{factor.text}</p><ReadingEvidenceDetails items={factor.evidence}/></div>)}</details>}
    {feedback?.limitation&&<p className="text-xs text-slate-400">{feedback.limitation}</p>}
   </div>}
  </div>
