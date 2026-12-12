@@ -49,20 +49,20 @@ export async function readTicketHistory(id: string, get: (path:string)=>Promise<
       const payload=object(raw)
       const inner=object(payload.data)
       const values=Array.isArray(raw)?raw:payload[kind] ?? inner[kind] ?? payload.data
-      if (!Array.isArray(values)) return { records:result, complete:false }
+      if (!Array.isArray(values)) return { records:result, complete:false, reason:'collection_format_unrecognized' }
       const signature=JSON.stringify(values.map(v=>text(object(v).id)))
-      if (values.length && seen.has(signature)) return { records:result, complete:false }
+      if (values.length && seen.has(signature)) return { records:result, complete:false, reason:'collection_page_repeated' }
       seen.add(signature);result.push(...values)
       const lastPage=Number(payload.last_page || object(payload.meta).last_page || inner.last_page)
       if (Number.isFinite(lastPage) && lastPage>=page) {
-        if(page===lastPage)return {records:result,complete:true}
-      } else if(values.length<200)return {records:result,complete:true}
+        if(page===lastPage)return {records:result,complete:true,reason:'complete'}
+      } else if(values.length<200)return {records:result,complete:true,reason:'complete'}
     }
-    return {records:result,complete:false}
+    return {records:result,complete:false,reason:'collection_page_limit'}
   }
   const [ticketPayload,messages,events]=await Promise.all([ticketRequest,collection('messages'),collection('events')])
   const ticket=unwrap(ticketPayload)
-  if(text(ticket.id)!==id)return {ticket,messages:[],events:[],complete:false}
+  if(text(ticket.id)!==id)return {ticket,messages:[],events:[],complete:false,diagnostics:{ticket_id_matches:false,messages_reason:messages.reason,events_reason:events.reason,detail_messages_present:Array.isArray(ticket.messages),detail_messages_match:false}}
   const embedded=Array.isArray(ticket.messages)?ticket.messages:[]
   const fetched=new Set(messages.records.map(m=>text(object(m).id)))
   // Detail can expose later records omitted by /messages. Never credit a truncated history.
@@ -91,11 +91,12 @@ export async function readTicketHistory(id: string, get: (path:string)=>Promise<
         if(header[1]!==stamp||internal!==/ \[nota interna\]$/i.test(header[2]))return false
         return text(m.author_type||object(m.author).type).toLowerCase()!=='agent'||Boolean(author(m)&&author(m)===header[2].replace(/ \[nota interna\]$/i,'').normalize('NFKC').trim().toLowerCase())
       })
-      if(corroborated)return {ticket,messages:embedded,events:events.records,complete:true,history_source:'detail_and_transcript'}
+      if(corroborated)return {ticket,messages:embedded,events:events.records,complete:true,history_source:'detail_and_transcript',diagnostics:{ticket_id_matches:true,messages_reason:messages.reason,events_reason:events.reason,detail_messages_present:true,detail_messages_match:detailMatches,transcript_corroborated:true}}
     }
   }
   return { ticket, messages:messages.records, events:events.records,
-    complete:messages.complete && events.complete && detailMatches }
+    complete:messages.complete && events.complete && detailMatches,
+    diagnostics:{ticket_id_matches:true,messages_reason:messages.reason,events_reason:events.reason,detail_messages_present:Array.isArray(ticket.messages),detail_messages_match:detailMatches,detail_message_count:embedded.length,endpoint_message_count:messages.records.length,transcript_corroborated:false} }
 }
 
 export async function loadFinalSnapshot(admin: Admin): Promise<FinalSnapshot> {

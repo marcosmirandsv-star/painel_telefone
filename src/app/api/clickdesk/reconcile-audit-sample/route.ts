@@ -61,7 +61,8 @@ export async function POST(request: Request) {
     const latestRaw=object(await get('/tickets/'+id))
     const latest=object(latestRaw.ticket||latestRaw.data||latestRaw)
     const version=Date.parse(text(evidence.ticket.updated_at))
-    const stable=text(latest.id)===id && Number.isFinite(version) && version===Date.parse(text(latest.updated_at)) && canonical(evidence.ticket)===canonical(latest) && Date.now()<deadline
+    const stability={ticket_id_matches:text(latest.id)===id,version_present:Number.isFinite(version),version_matches:Number.isFinite(version) && version===Date.parse(text(latest.updated_at)),detail_matches:canonical(evidence.ticket)===canonical(latest),deadline_met:Date.now()<deadline}
+    const stable=Object.values(stability).every(Boolean)
     const people=(roster.data??[]).map(p=>({id:text(p.id),name:text(p.name),team_id:text(p.team_id)}))
     const closure=proveAuditClosure(evidence.ticket,evidence.events,evidence.complete && stable)
     const closingPeople=closure.verified && closure.kind==='human_candidate'?people.filter(p=>normalize(p.name)===normalize(closure.actorName)&&!apprentice(p.name)):[]
@@ -73,7 +74,7 @@ export async function POST(request: Request) {
     const contributionMatchesCloser=humanMatch && candidate.confirmed && candidate.analyst_id===closingPeople[0].id && !!candidate.occurred_at && closure.verified && Date.parse(candidate.occurred_at)<=Date.parse(closure.closedAt)
     // Candidate is not proof of closure actor. Do not persist transcripts or customer content.
     const officialRatingMatches=matchOfficialRating(evidence.ticket.satisfaction,official.data)
-    result={history_complete:evidence.complete && stable && Date.now()<deadline,version_verified:stable,message_count:evidence.messages.length,event_count:evidence.events.length,
+    result={history_complete:evidence.complete && stable && Date.now()<deadline,version_verified:stable,history_diagnostics:evidence.diagnostics,stability_diagnostics:stability,message_count:evidence.messages.length,event_count:evidence.events.length,
       official_vote_count:official.data.length,official_rating_matches:officialRatingMatches,
       candidate_analyst_id:candidate.analyst_id,candidate_message_id:candidate.message_id,
       candidate_message_at:candidate.occurred_at,candidate_reason:candidate.reason,
