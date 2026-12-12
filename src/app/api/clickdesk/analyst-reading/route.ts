@@ -61,13 +61,13 @@ export async function POST(request:Request){return handle(async()=>{
  ])
  if(rating.error||ledger.error||pending.error||person.error||existing.error)throw new ApiError(503,'Não foi possível verificar o atendimento.')
  const r=rating.data,l=ledger.data
- if(!r||(pending.data&&!(pending.data.reason==='rated_attribution_unverified'&&!l&&onDemandRating(v.original_label)!=='neutral'))||r.analyst_id!==v.analyst_id||r.team_id!==v.team_id||r.source_hash!==v.source_hash||r.original_label!==v.original_label||r.rated_at!==v.rated_at||r.sentiment!==v.sentiment||!person.data?.name||l&&(l.analyst_id!==v.analyst_id||l.team_id!==v.team_id||l.satisfaction_label!==v.sentiment||l.rating_timestamp_warning!==false))throw new ApiError(409,'Autoria ou avaliação em conferência.')
+ if(!r||(pending.data&&!(pending.data.reason==='rated_attribution_unverified'&&!l&&onDemandRating(v.original_label)!=='neutral'))||r.analyst_id!==v.analyst_id||r.team_id!==v.team_id||r.source_hash!==v.source_hash||r.original_label!==v.original_label||r.rated_at!==v.rated_at||r.sentiment!==v.sentiment||!person.data?.name||l&&(l.analyst_id!==v.analyst_id||l.team_id!==v.team_id||l.satisfaction_label!==v.sentiment||l.rating_timestamp_warning!==false)){console.info('analyst_reading_guard',{ticket_id:ticket,stage:'database_evidence'});throw new ApiError(409,'Autoria ou avaliação em conferência.')}
  const verifySource=async()=>{
   const roster=await admin.from('chat_analysts').select('id,name,team_id,active')
   if(roster.error)throw new ApiError(503,'Cadastro de analistas indisponível.')
   const people=(roster.data??[]).filter(p=>p.active===true).map(p=>({id:p.id,name:p.name,team_id:p.team_id}))
   const proof=await verifyAnalystDirectSource(v,people)
-  if(!proof.ok||pending.data&&!proof.historicalCycle)throw new ApiError(409,'Autoria ou avaliação em conferência.')
+  if(!proof.ok||pending.data&&!proof.historicalCycle){const reason=!proof.ok&&/^[a-z_]{1,60}$/.test(proof.reason)?proof.reason:'historical_cycle_unverified';console.info('analyst_reading_guard',{ticket_id:ticket,stage:'source_evidence',reason});throw new ApiError(409,'Autoria ou avaliação em conferência.')}
   return proof
  }
  const kind=onDemandRating(v.original_label)!
