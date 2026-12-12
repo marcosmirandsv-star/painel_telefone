@@ -29,6 +29,15 @@ test('do not force criticism where evidence is insufficient',()=>{
  assert.deepEqual(result.improve,[])
  assert.throws(()=>validateProfessionalFeedback({...raw,maintain:[],improve:[],next_steps:[]},prepared),/professional_no_guidance/)
 })
+test('orienta parecer específico sem afirmar confirmação ou conteúdo não observado',()=>{
+ const prompt=professionalPrompt(prepared)
+ assert.match(prompt,/aproveitamento do histórico/i)
+ assert.match(prompt,/não se limite a cordialidade/i)
+ assert.match(prompt,/não afirme que o cliente conferiu/i)
+ assert.match(prompt,/Anexos\/áudios\/telefonemas não foram analisados/i)
+ assert.match(prompt,/não force elogio ou crítica/i)
+ assert.doesNotMatch(prompt,/Nota interna não deve/)
+})
 
 import {runActivation,record,type Context,type Work,type Store} from '../src/lib/vision360-activation/runner.ts'
 test('regular positive and negative work use one professional reading with exact proof; neutral stays outside',async()=>{

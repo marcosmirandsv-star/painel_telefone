@@ -69,7 +69,7 @@ function NeutralFeedbackPanel({start,end,ticketId,onExisting}:{start:string;end:
   </div>
 }
 
-type RequestedReading={category:string;context?:string;cause?:string;responsibility?:string;actions?:string[];opinion?:string;feedback?:{context?:{text:string};maintain?:Array<{observation:string;recommendation:string}>;improve?:Array<{observation:string;recommendation:string}>;next_steps?:Array<{observation:string;recommendation:string}>;limitation?:string}}
+type RequestedReading={category:string;context?:string;cause?:string;responsibility?:string;actions?:string[];opinion?:string;feedback?:{context?:{text:string};maintain?:Array<{observation:string;recommendation:string}>;improve?:Array<{observation:string;recommendation:string}>;next_steps?:Array<{observation:string;recommendation:string}>;factors?:Array<{text:string}>;example_phrase?:string;limitation?:string}}
 function RequestedReadingPanel({start,end,ticketId}:{start:string;end:string;ticketId:string}){
  const [reading,setReading]=useState<RequestedReading|null>(null),[loading,setLoading]=useState(false),[message,setMessage]=useState('')
  useEffect(()=>{let active=true;const controller=new AbortController();void(async()=>{
@@ -103,6 +103,8 @@ function RequestedReadingPanel({start,end,ticketId}:{start:string;end:string;tic
    {reading.opinion&&<p>{reading.opinion}</p>}
    {reading.actions?.map((action,i)=><p key={i}>{action}</p>)}
    {([['Práticas a manter',feedback?.maintain],['Oportunidades de melhoria',feedback?.improve],['Próximos passos',feedback?.next_steps]] as const).map(([title,items])=>items?.length?<section key={title}><strong>{title}</strong>{items.map((item,i)=><p key={i}>{item.observation} {item.recommendation}</p>)}</section>:null)}
+   {Boolean(feedback?.factors?.length)&&<section><strong>Possíveis fatores na experiência</strong>{feedback?.factors?.map((item,i)=><p key={i}>{item.text}</p>)}</section>}
+   {feedback?.example_phrase&&<section><strong>Exemplo para uma próxima conversa</strong><p>{feedback.example_phrase}</p></section>}
    {feedback?.limitation&&<p className="text-xs text-slate-400">{feedback.limitation}</p>}
   </div>}
  </div>
