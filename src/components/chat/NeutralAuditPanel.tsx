@@ -215,28 +215,26 @@ export default function NeutralAuditPanel({
   <section className="rounded-2xl border border-cyan-300/20 bg-slate-950/35 p-5">
    <div className="flex flex-wrap items-start justify-between gap-4">
     <div>
-     <p className="text-xs font-bold uppercase tracking-[0.14em] text-teal-200">Auditoria da qualidade · ClickDesk</p>
-     <h2 className="mt-2 text-xl font-bold text-slate-100">Análise de avaliações neutras</h2>
+     <p className="text-xs font-bold uppercase tracking-[0.14em] text-teal-200">ClickDesk · Qualidade</p>
+     <h2 className="mt-2 text-xl font-bold text-slate-100">Auditoria de neutros</h2>
      <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-300">
-      Identifique os tickets nota 3 de {day(start)} até {day(end)}, confira
-      a autoria, o estado da análise e as evidências. Uma nota neutra não prova falha
-      humana nem autoriza exclusão automática do CSAT.
+      Avaliações nota 3 · {day(start)} a {day(end)}.
      </p>
     </div>
     <button type="button" className="small-button" disabled={loading}
      onClick={()=>setRefresh(value=>value+1)}>{loading?'Consultando...':'Atualizar auditoria'}</button>
    </div>
-   <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-    {[
-     {label:'Tickets nota 3',value:data?.summary.total,desc:'Origem oficial do ClickDesk'},
-     {label:'Pareceres verificados',value:data?reviewed:null,desc:'Com conclusão registrada'},
-     {label:'Aguardando revisão',value:data?.summary.pending,desc:'Sem exclusão autorizada'},
-     {label:'Exclusões comprovadas',value:data?.summary.excluded,desc:'Somente no CSAT ajustado'},
-    ].map(card=><div key={card.label} className="rounded-xl border border-white/10 bg-slate-900/60 p-4">
-     <span className="text-xs text-slate-400">{card.label}</span>
-     <strong className="mt-2 block text-2xl font-bold tabular-nums text-slate-100">{card.value==null?'—':card.value.toLocaleString('pt-BR')}</strong>
-     <span className="mt-1 block text-xs text-slate-500">{card.desc}</span>
-    </div>)}
+   <div className="mt-5 rounded-xl border border-white/10 bg-slate-900/60 p-4">
+    <div className="flex flex-wrap items-baseline justify-between gap-2">
+     <span className="text-sm font-semibold text-slate-200">Progresso da auditoria</span>
+     <strong className="text-xl tabular-nums text-slate-100">{data?reviewed.toLocaleString('pt-BR')+' de '+data.summary.total.toLocaleString('pt-BR'):'—'}</strong>
+    </div>
+    <progress aria-label="Pareceres verificados" className="mt-3 h-2 w-full accent-teal-400" max={data?.summary.total||1} value={reviewed}/>
+    <div className="mt-3 grid grid-cols-2 gap-3 text-sm">
+     <div><strong className="text-lg tabular-nums text-slate-100">{data?.summary.pending??'—'}</strong><p className="text-xs text-slate-400">Aguardando revisão</p></div>
+     <div><strong className="text-lg tabular-nums text-slate-100">{data?.summary.excluded??'—'}</strong><p className="text-xs text-slate-400">Exclusões do CSAT ajustado</p></div>
+    </div>
+    <p className="mt-3 text-xs text-slate-500">Origem oficial: ClickDesk. Parecer verificado não equivale necessariamente a decisão gerencial.</p>
    </div>
    {data&&data.summary.pending>0&&<p role="status"
     className="mt-4 rounded-lg border border-amber-300/20 bg-amber-300/5 p-3 text-sm leading-6 text-amber-100">
@@ -244,7 +242,7 @@ export default function NeutralAuditPanel({
     Não é possível atribuir causa ou retirar avaliações do CSAT com base apenas na nota.
    </p>}
   </section>
-  <details open className="rounded-xl border border-white/10 bg-slate-950/25 p-4">
+  <details className="rounded-xl border border-white/10 bg-slate-950/25 p-4">
    <summary className="cursor-pointer font-semibold text-cyan-100">Critérios da análise e regras de decisão</summary>
    <div className="mt-4 grid gap-3 md:grid-cols-2">
     {[
@@ -258,8 +256,8 @@ export default function NeutralAuditPanel({
     </div>)}
    </div>
    <p className="mt-4 text-sm leading-6 text-slate-300">
-    <strong>Regra do CSAT:</strong> falha humana ou causa mista mantém a nota no cálculo.
-    Fator externo comprovado, sem falha humana atribuível, pode sair apenas do CSAT
+    <strong>Regra do CSAT:</strong> contribuição humana negativa relevante mantém a nota no cálculo.
+    Fatores sistêmicos, externos ou mistos sustentados, sem contribuição humana negativa relevante, podem sair apenas do CSAT
     ajustado após decisão registrada pela gestão. Inconclusivo permanece até a confirmação. A nota original continua registrada
     e conta na quantidade de avaliações recebidas.
    </p>
@@ -353,8 +351,7 @@ export default function NeutralAuditPanel({
        <p className="mt-2 text-xs text-slate-400">Leia a conversa completa, inclusive a etapa com a IA e os intervalos entre respostas, antes de decidir. O parecer pode não identificar uma demora humana.</p>
       </div>
       {(item.status==='verified'||item.status==='needs_review')?<>
-       <div><strong className="text-slate-100">Parecer anterior registrado</strong>
-        <p className="mt-1 leading-6 text-slate-300">{item.explanation}</p></div>
+       
        <div><strong className="text-slate-100">Evidências</strong>
         {item.evidence.length?item.evidence.map((quote,index)=>
          <blockquote key={index} className="mt-2 border-l border-cyan-300/30 pl-3 text-xs leading-6 text-slate-300">{quote}</blockquote>):
@@ -363,14 +360,14 @@ export default function NeutralAuditPanel({
        {item.cx_observations&&<div><strong className="text-slate-100">Quatro critérios de CX</strong>
         {Object.entries(item.cx_observations).map(([key,value])=><p key={key} className="mt-1 text-xs text-slate-300">{({empathy:'Empatia',courtesy:'Educação',clarity:'Clareza',service:'Condução'} as Record<string,string>)[key]||key}: {value.status==='concern'?'Preocupação com evidência':value.status==='adequate'?'Adequado':'Não conclusivo'}{value.quote?' · “'+value.quote+'”':''}</p>)}
        </div>}
-       {Boolean(item.gaps?.length)&&<p className="text-xs text-amber-100">Limites da fonte: {item.gaps?.join(', ')}</p>}
+       
       </>:<p className="rounded-lg border border-amber-300/15 bg-amber-300/5 p-3 text-xs leading-6 text-amber-100">
        Ticket identificado na avaliação oficial, mas ainda sem análise de CX concluída.
        Não há justificativa para exclusão automática do CSAT.
       </p>}
       {item.date>='2026-12-01'&&item.can_decide&&<div className="space-y-2 rounded-lg border border-cyan-300/20 p-3">
        <strong className="text-sm text-cyan-100">{item.management_decision?'Corrigir decisão registrada':'Decisão da gestão após conferir a conversa'}</strong>
-       <p className="text-xs text-slate-300">Uma demora de resposta humana mantém a nota no CSAT. É possível corrigir uma decisão anterior; a justificativa e o histórico ficam registrados.</p>
+       <p className="text-xs text-slate-300">Uma demora humana relevante para a experiência mantém a nota no CSAT. É possível corrigir uma decisão anterior; a justificativa e o histórico ficam registrados.</p>
        <select aria-label={'Decisão do ticket '+item.ticket_number} className="form-input w-full" value={choices[item.ticket_id]||''} onChange={event=>setChoices(values=>({...values,[item.ticket_id]:event.target.value}))}>
         <option value="">Selecione</option><option value="retain">Manter a nota no CSAT</option><option value="exclude_system">Retirar do CSAT ajustado: sistema</option><option value="exclude_external">Retirar do CSAT ajustado: fator externo</option><option value="exclude_mixed">Retirar do CSAT ajustado: fatores mistos sem falha humana relevante</option>
        </select>
