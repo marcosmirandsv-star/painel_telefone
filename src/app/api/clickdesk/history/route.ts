@@ -42,7 +42,9 @@ type HistoryPoint = {
   label: string
   source: 'official' | 'live'
   metric_source?: string
-  status: 'closed' | 'open'
+  status: 'closed' | 'open' | 'snapshot'
+  attendance_basis?: 'received' | 'resolved'
+  partial?: boolean
   closure_id: string | null
   closed_at: string | null
   team_id: string | null
@@ -287,6 +289,25 @@ async function officialGET(request: Request) {
     const currentMonth = today.slice(0, 7)
     const cutoff=clickDeskPublicationDay()
     let currentOfficial=false
+    const unavailableMonths: string[] = []
+    const teamResult = await admin.from('chat_teams').select('id,name').eq('id',analystResult.data.team_id).maybeSingle()
+    if (teamResult.error) throw new ApiError(503, 'Equipe do analista indisponível.')
+
+    // Read only full monthly captures, using the same scoped source and neutral adjustments as metrics.
+    // No historical refresh requests, invented zero rows, or synthetic closures.
+    for (let month = '2026-10'; month < currentMonth; ) {
+      const {start,end}=monthBounds(month)
+      if (!officialByMonth.has(month)) {
+        try {
+          const snapshot=await loadOfficialPeriodRows(admin,{start,end,analystId,readOnlySnapshot:true})
+          if (snapshot?.rows.length===1 && snapshot.rows[0].analyst_id===analystId && snapshot.rows[0].identity_role==='analyst') {
+            const row=snapshot.rows[0]
+            officialByMonth.set(month,{priority:1,point:{month,label:monthLabel(month),source:'live',metric_source:snapshot.metricSource,status:'snapshot',attendance_basis:month<'2026-11'?'received':'resolved',partial:false,closure_id:null,closed_at:null,team_id:row.team_id,team_name:row.team_id===analystResult.data.team_id?teamResult.data?.name??null:null,csat_goal:numericOrNull(analystResult.data.csat_goal),review_goal:25,...chatMetricTotals(snapshot.rows)}})
+          } else unavailableMonths.push(month)
+        } catch { unavailableMonths.push(month) }
+      }
+      const next=new Date(start+'T00:00:00Z'); next.setUTCMonth(next.getUTCMonth()+1); month=next.toISOString().slice(0,7)
+    }
 
     if (!officialByMonth.has(currentMonth)) {
       const { start } = monthBounds(currentMonth)
@@ -315,6 +336,8 @@ async function officialGET(request: Request) {
           source: 'live',
           metric_source:periodRows?.metricSource ?? 'clickdesk_final_ticket_ledger',
           status: 'open',
+          attendance_basis:currentMonth<'2026-11'?'received':'resolved',
+          partial:true,
           closure_id: null,
           closed_at: null,
           team_id: analystResult.data.team_id,
@@ -331,7 +354,8 @@ async function officialGET(request: Request) {
       .sort((a, b) => String(a.month).localeCompare(String(b.month)))
 
     const withDeltas = points.map((point, index) => {
-      const previous = index > 0 ? points[index - 1] : null
+      const candidate = index > 0 ? points[index - 1] : null
+      const previous = candidate && monthBounds(candidate.month).end === new Date(Date.parse(monthBounds(point.month).start+'T00:00:00Z')-86400000).toISOString().slice(0,10) && (candidate.month<'2026-11')===(point.month<'2026-11') && !point.partial && !candidate.partial ? candidate : null
       const currentCsat = numericOrNull(point.csat)
       const previousCsat = previous ? numericOrNull(previous.csat) : null
       const currentReview = numericOrNull(point.review_percentage)
@@ -368,6 +392,7 @@ async function officialGET(request: Request) {
       },
       current_month: currentMonth,
       points: withDeltas,
+      unavailable_months: unavailableMonths,
       official_months: withDeltas.filter((item) => item.source === 'official').length,
       live_month_included: withDeltas.some((item) => item.source === 'live'),
       live_coverage: currentOfficial || (await readLedgerCoverageForAccess(admin, access.isManagement, {start:currentMonth+'-01',end:cutoff})).complete ? 'complete' : 'audit_sample_only',
