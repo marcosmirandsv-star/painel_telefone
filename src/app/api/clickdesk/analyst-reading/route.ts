@@ -98,8 +98,8 @@ export async function POST(request:Request){return handle(async()=>{
   resolve:async()=>({rating:kind,evidence:source}),
   claim:async()=>{const c=await admin.rpc('claim_analyst_reading',{p_ticket:ticket,p_hash:v.source_hash,p_analyst:access.chatAnalystId,p_transcript_hash:transcriptHash});if(c.error)throw new ApiError(503,'Não foi possível reservar a análise.');return c.data},
   generate:async(evidence,classification)=>{
-   const key=classification==='neutral'?(process.env.GOOGLE_API_KEY??process.env.GEMINI_API_KEY):process.env.GEMINI_API_KEY
-   const model=classification==='neutral'?(process.env.GEMINI_MODEL??'gemini-3.5-flash-lite'):(process.env.CX360_MODEL?.trim()||'gemini-3.5-flash-lite')
+   const key=process.env.GOOGLE_API_KEY??process.env.GEMINI_API_KEY
+   const model=process.env.GEMINI_MODEL??'gemini-3.5-flash-lite'
    if(!key||!/^[a-zA-Z0-9.-]{1,100}$/.test(model))throw Error('provider_unavailable')
    if(classification==='neutral'){
     const response=await requestNeutralAuditModel('https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(model)+':generateContent',key,buildAuditRequest({transcript:evidence.transcript,analyst:person.data!.name,ratedAt:v.rated_at}).body)
@@ -112,7 +112,7 @@ export async function POST(request:Request){return handle(async()=>{
    const messages=evidence.messages.map(m=>({id:m.id,created_at:m.createdAt,author:{name:m.author,type:m.authorType},visibility:m.visibility,body:m.text,attachments:[]}))
    const prepared=preparePilotEvidence({messages,ratedAt:v.rated_at,analystName:person.data!.name,historyComplete:true,verifiedExactCutoff:directProof?.proof.cutoff})
    if(!prepared.ready)throw Error('evidence_unavailable')
-   return {category:classification,feedback:await generateProfessionalReading(prepared,key,model,fetch,Date.now()+120000)}
+   return {category:classification,feedback:await generateProfessionalReading(prepared,key,model,fetch,Date.now()+120000,requestNeutralAuditModel)}
   },
   finish:async(token,result)=>{const current=await readSource();if(!current.referenceComparison.all_reference_messages_equivalent||hashTranscript(current.transcript)!==transcriptHash)return false;if(directProof){try{const latest=await verifySource();if(JSON.stringify(latest.proof)!==JSON.stringify(directProof.proof)||latest.owner.message_id!==directProof.owner.message_id)return false}catch{return false}}const saved=await admin.rpc('finish_analyst_reading',{p_ticket:ticket,p_hash:v.source_hash,p_token:token,p_transcript_hash:transcriptHash,p_result:result,p_error:null});return !saved.error&&saved.data===true},
   fail:async(token,errorCode)=>{await admin.rpc('finish_analyst_reading',{p_ticket:ticket,p_hash:v.source_hash,p_token:token,p_transcript_hash:transcriptHash,p_result:null,p_error:errorCode??'terminal'})},

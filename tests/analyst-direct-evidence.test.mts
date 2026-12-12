@@ -51,5 +51,7 @@ test('ciclo reaberto preserva autor da avaliação anterior',()=>{
  x.history.events.push({id:'reopen',field:'status',created_at:'2026-12-11T14:22:00.000Z',old:'closed',new:'open',actor_type:'agent',actor:{name:'Paulo Victor'}},{id:'close2',field:'status',created_at:'2026-12-11T14:24:00.000Z',old:'open',new:'closed',actor_type:'agent',actor:{name:'Paulo Victor'}})
  x.last=structuredClone(x.history.ticket)
  const proof=proveAnalystDirectEvidence(x);assert.equal(proof.ok,true);if(proof.ok){assert.equal(proof.historicalCycle,true);assert.equal(proof.owner.analyst_id,'analyst')}
+ const changed=structuredClone(x);changed.rating.analyst_id='other';assert.equal(proveAnalystDirectEvidence(changed).ok,false)
+ const ambiguous=structuredClone(x);ambiguous.history.events.find(e=>e.id==='reopen')!.new='not_a_real_status';assert.equal(proveAnalystDirectEvidence(ambiguous).ok,false)
  x.history.events=x.history.events.filter(e=>e.id!=='close');assert.equal(proveAnalystDirectEvidence(x).ok,false)
 })

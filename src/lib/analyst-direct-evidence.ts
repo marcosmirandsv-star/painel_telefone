@@ -9,13 +9,14 @@ export function proveAnalystDirectEvidence(input:{rating:Rating;people:Person[];
  const original=object(history.ticket.satisfaction),latest=object(last.satisfaction)
  const cutoff=Date.parse(text(original.rated_at)),official=Date.parse(rating.rated_at)
  const closed=(v:unknown)=>['closed','resolved','solved','fechado','resolvido'].includes(text(v).toLowerCase())
+ const open=(v:unknown)=>['open','opened','aberto','pending','pendente','waiting','aguardando','new','novo','in_progress','em atendimento'].includes(text(v).toLowerCase())
  const at=(v:unknown)=>Date.parse(text(object(v).created_at||object(v).timestamp))
  // Only use a historical cycle if the actual structured event history establishes
  // a closure before the original rating and a distinct subsequent reopening.
  const statusEvents=history.events.map(object).filter(e=>e.field==='status')
  const before=statusEvents.filter(e=>at(e)<cutoff).sort((a,b)=>at(b)-at(a))
  const end=before[0]
- const historical=Number.isFinite(cutoff)&&Math.floor(cutoff/60000)===Math.floor(official/60000)&&original.rated_at===latest.rated_at&&history.ticket.updated_at===last.updated_at&&end&&closed(end.new??end.to)&&!closed(end.old??end.from)&&statusEvents.some(e=>at(e)>cutoff&&closed(e.old??e.from)&&!closed(e.new??e.to))
+ const historical=Number.isFinite(cutoff)&&Math.floor(cutoff/60000)===Math.floor(official/60000)&&original.rated_at===latest.rated_at&&history.ticket.updated_at===last.updated_at&&end&&closed(end.new??end.to)&&open(end.old??end.from)&&statusEvents.some(e=>at(e)>cutoff&&closed(e.old??e.from)&&open(e.new??e.to))
  if(historical&&rating.original_label!=='Neutro'){
   if(statusEvents.some(e=>!Number.isFinite(at(e)))||history.messages.some(e=>!Number.isFinite(at(e)))||statusEvents.filter(e=>at(e)===at(end)).length!==1)return {ok:false as const,reason:'cycle_ambiguous'}
   const messages=history.messages.filter(m=>at(m)<cutoff),events=history.events.filter(e=>at(e)<cutoff)
