@@ -3974,3 +3974,50 @@
 :root[data-theme="light"] .chat-production-shell .rating-stars-amber .rating-star-filled {color:#fbbf24}
 :root[data-theme="light"] .chat-production-shell .rating-stars-green .rating-star-filled {color:#86efac}
 :root[data-theme="light"] .chat-production-shell .rating-stars .rating-star-empty {color:#94a3b8}
+
+/* Chat visual foundation — screen only, isolated from the shared Phone and Schedule UI.
+   Existing metric values, status colors, layouts and interactive controls are unchanged. */
+@media screen {
+  .chat-production-shell .chat-app-root {
+    --chat-canvas: #0b1120;
+    --chat-surface: #151e2e;
+    --chat-border: rgb(148 163 184 / 0.18);
+    --chat-muted: #a8b7ca;
+    --chat-accent: #22d3ee;
+    background: var(--chat-canvas);
+    font-family: var(--font-geist-sans), Arial, Helvetica, sans-serif;
+  }
+  .chat-production-shell .chat-app-root .chat-app-topbar {
+    border-bottom-color: var(--chat-border);
+  }
+  .chat-production-shell .chat-app-root .chat-overview-hero,
+  .chat-production-shell .chat-app-root .chat-period-picker {
+    background: var(--chat-surface);
+    border-color: var(--chat-border);
+    box-shadow: none;
+  }
+  .chat-production-shell .chat-app-root .chat-app-content :is(.section-subtitle, .chat-period-helper, .chat-historical-banner-copy p) {
+    color: var(--chat-muted);
+  }
+  .chat-production-shell .chat-app-root .chat-app-content .metric-card {
+    border-radius: 12px;
+    box-shadow: none;
+  }
+  .chat-production-shell .chat-app-root .chat-app-content .metric-card > p:first-child {
+    color: var(--chat-muted);
+    font-weight: 550;
+    line-height: 1.5;
+  }
+  .chat-production-shell .chat-app-root .chat-app-content .metric-card > p:nth-child(2) {
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.025em;
+  }
+  .chat-production-shell .chat-app-root .chat-app-content .chat-monthly-volume-chart {
+    background: var(--chat-surface);
+    border-color: var(--chat-border);
+  }
+  .chat-production-shell .chat-app-root :is(button, a, summary, input, select, textarea):focus-visible {
+    outline: 2px solid var(--chat-accent);
+    outline-offset: 3px;
+  }
+}
