@@ -50,15 +50,17 @@ async function officialGET(request:Request) {return handle(async()=>{
     const ids=items.slice(offset,offset+200).map(item=>item.ticket_id)
     const [ledger,pending,analyses]=await Promise.all([
       access.admin.from('clickdesk_final_ticket_ledger').select('ticket_id,analyst_id,occurred_date,satisfaction_label').eq('analyst_id',analystId).in('ticket_id',ids),
-      access.admin.from('clickdesk_final_ticket_pending').select('ticket_id').in('ticket_id',ids),
+      access.admin.from('clickdesk_final_ticket_pending').select('ticket_id,reason').in('ticket_id',ids),
       access.admin.from('clickdesk_qualitative_analyses').select('clickdesk_ticket_id,analyst_id,occurred_date,satisfaction_label,analysis,validation_status').eq('analyst_id',analystId).in('clickdesk_ticket_id',ids),
     ])
     if(ledger.error||pending.error||analyses.error)throw new ApiError(503,'Não foi possível conferir a autoria e as leituras dos tickets.')
-    const eligible=new Set((ledger.data??[]).map(row=>row.ticket_id)),blocked=new Set((pending.data??[]).map(row=>row.ticket_id))
+    const eligible=new Set((ledger.data??[]).map(row=>row.ticket_id)),blocked=new Map((pending.data??[]).map(row=>[row.ticket_id,row.reason]))
     for(const item of items.slice(offset,offset+200)){
       // A current official vote permits requesting verification; the analysis
       // endpoint proves the final author in the source before invoking AI.
-      item.can_analyze=(eligible.has(item.ticket_id)||start>='2026-10-01')&&!blocked.has(item.ticket_id)
+      const reason=blocked.get(item.ticket_id)
+      const allowHistoricalVerification=reason==='rated_attribution_unverified'&&!eligible.has(item.ticket_id)&&['Bom','Ótimo','Ruim','Péssimo'].includes(item.original_label)
+      item.can_analyze=(eligible.has(item.ticket_id)||start>='2026-10-01')&&(!blocked.has(item.ticket_id)||allowHistoricalVerification)
       const identity=ledger.data?.find(row=>row.ticket_id===item.ticket_id),cache=analyses.data?.find(row=>row.clickdesk_ticket_id===item.ticket_id)
       const status=item.can_analyze&&identity?qualitativeDisplayStatus(cache??null,identity):'unavailable'
       item.analysis_available=status==='preliminary'||status==='approved'

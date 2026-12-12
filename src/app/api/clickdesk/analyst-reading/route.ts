@@ -26,15 +26,15 @@ export async function GET(request:Request){return handle(async()=>{
   admin.from('clickdesk_event_ratings').select('source_hash,analyst_id,team_id,original_label,rated_at,sentiment').eq('ticket_id',ticket).maybeSingle(),
   admin.from('clickdesk_analyst_readings').select('status,result').eq('ticket_id',ticket).eq('source_hash',vote.data.source_hash).eq('analyst_id',access.chatAnalystId).maybeSingle(),
   admin.from('clickdesk_final_ticket_ledger').select('analyst_id,rating_timestamp_warning').eq('ticket_id',ticket).maybeSingle(),
-  admin.from('clickdesk_final_ticket_pending').select('ticket_id').eq('ticket_id',ticket).maybeSingle(),
+  admin.from('clickdesk_final_ticket_pending').select('ticket_id,reason').eq('ticket_id',ticket).maybeSingle(),
  ])
  if(rating.error||reading.error||ledger.error||pending.error)throw new ApiError(503,'Análise indisponível.')
- if(!rating.data||rating.data.analyst_id!==access.chatAnalystId||rating.data.team_id!==vote.data.team_id||rating.data.source_hash!==vote.data.source_hash||rating.data.original_label!==vote.data.original_label||rating.data.sentiment!==vote.data.sentiment||rating.data.rated_at!==vote.data.rated_at||pending.data||ledger.data&&(ledger.data.analyst_id!==access.chatAnalystId||ledger.data.rating_timestamp_warning!==false))return json({status:'unverified'})
+ if(!rating.data||rating.data.analyst_id!==access.chatAnalystId||rating.data.team_id!==vote.data.team_id||rating.data.source_hash!==vote.data.source_hash||rating.data.original_label!==vote.data.original_label||rating.data.sentiment!==vote.data.sentiment||rating.data.rated_at!==vote.data.rated_at||(pending.data&&!(pending.data.reason==='rated_attribution_unverified'&&!ledger.data&&onDemandRating(vote.data.original_label)!=='neutral'))||ledger.data&&(ledger.data.analyst_id!==access.chatAnalystId||ledger.data.rating_timestamp_warning!==false))return json({status:'unverified'})
  if(!ledger.data&&reading.data?.status==='completed'){
   const roster=await admin.from('chat_analysts').select('id,name,team_id,active')
   if(roster.error)throw new ApiError(503,'Cadastro de analistas indisponível.')
   const verified=await verifyAnalystDirectSource(vote.data,(roster.data??[]).filter(p=>p.active===true).map(p=>({id:p.id,name:p.name,team_id:p.team_id})))
-  if(!verified.ok)return json({status:'unverified'})
+  if(!verified.ok||pending.data&&!verified.historicalCycle)return json({status:'unverified'})
  }
  return reading.data?.status==='completed'?json({status:'available',analysis:reading.data.result}):json({status:reading.data?.status??'unavailable'})
 })}
@@ -55,26 +55,26 @@ export async function POST(request:Request){return handle(async()=>{
  const [rating,ledger,pending,person,existing]=await Promise.all([
   admin.from('clickdesk_event_ratings').select('analyst_id,team_id,original_label,source_hash,rated_at,sentiment').eq('ticket_id',ticket).maybeSingle(),
   admin.from('clickdesk_final_ticket_ledger').select('analyst_id,team_id,satisfaction_label,rating_timestamp_warning').eq('ticket_id',ticket).maybeSingle(),
-  admin.from('clickdesk_final_ticket_pending').select('ticket_id').eq('ticket_id',ticket).maybeSingle(),
+  admin.from('clickdesk_final_ticket_pending').select('ticket_id,reason').eq('ticket_id',ticket).maybeSingle(),
   admin.from('chat_analysts').select('name').eq('id',access.chatAnalystId).maybeSingle(),
   admin.from('clickdesk_analyst_readings').select('status,result').eq('ticket_id',ticket).eq('source_hash',v.source_hash).eq('analyst_id',access.chatAnalystId).maybeSingle(),
  ])
  if(rating.error||ledger.error||pending.error||person.error||existing.error)throw new ApiError(503,'Não foi possível verificar o atendimento.')
  const r=rating.data,l=ledger.data
- if(!r||pending.data||r.analyst_id!==v.analyst_id||r.team_id!==v.team_id||r.source_hash!==v.source_hash||r.original_label!==v.original_label||r.rated_at!==v.rated_at||r.sentiment!==v.sentiment||!person.data?.name||l&&(l.analyst_id!==v.analyst_id||l.team_id!==v.team_id||l.satisfaction_label!==v.sentiment||l.rating_timestamp_warning!==false))throw new ApiError(409,'Autoria ou avaliação em conferência.')
+ if(!r||(pending.data&&!(pending.data.reason==='rated_attribution_unverified'&&!l&&onDemandRating(v.original_label)!=='neutral'))||r.analyst_id!==v.analyst_id||r.team_id!==v.team_id||r.source_hash!==v.source_hash||r.original_label!==v.original_label||r.rated_at!==v.rated_at||r.sentiment!==v.sentiment||!person.data?.name||l&&(l.analyst_id!==v.analyst_id||l.team_id!==v.team_id||l.satisfaction_label!==v.sentiment||l.rating_timestamp_warning!==false))throw new ApiError(409,'Autoria ou avaliação em conferência.')
  const verifySource=async()=>{
   const roster=await admin.from('chat_analysts').select('id,name,team_id,active')
   if(roster.error)throw new ApiError(503,'Cadastro de analistas indisponível.')
   const people=(roster.data??[]).filter(p=>p.active===true).map(p=>({id:p.id,name:p.name,team_id:p.team_id}))
   const proof=await verifyAnalystDirectSource(v,people)
-  if(!proof.ok)throw new ApiError(409,'Autoria ou avaliação em conferência.')
+  if(!proof.ok||pending.data&&!proof.historicalCycle)throw new ApiError(409,'Autoria ou avaliação em conferência.')
   return proof
  }
  const kind=onDemandRating(v.original_label)!
  const directProof=!l||kind!=='neutral'?await verifySource():null
  if(directProof&&!l){
   const verified=directProof,p=verified.proof
-  const saved=await admin.from('clickdesk_analyst_direct_evidence').upsert({ticket_id:ticket,source_hash:v.source_hash,analyst_id:v.analyst_id,team_id:v.team_id,original_label:v.original_label,sentiment:v.sentiment,rated_at:v.rated_at,source_version:p.sourceVersion,last_message_id:verified.owner.message_id,last_public_at:p.lastMessageAt,exact_rated_at:p.cutoff,closed_at:p.closedAt,verified_until:new Date(Date.now()+300000).toISOString()},{onConflict:'ticket_id,source_hash'})
+  const saved=await admin.from('clickdesk_analyst_direct_evidence').upsert({ticket_id:ticket,source_hash:v.source_hash,analyst_id:v.analyst_id,team_id:v.team_id,original_label:v.original_label,sentiment:v.sentiment,rated_at:v.rated_at,source_version:p.sourceVersion,last_message_id:verified.owner.message_id,last_public_at:p.lastMessageAt,exact_rated_at:p.cutoff,closed_at:p.closedAt,historical_cycle:verified.historicalCycle===true,verified_until:new Date(Date.now()+300000).toISOString()},{onConflict:'ticket_id,source_hash'})
   if(saved.error)throw new ApiError(503,'Não foi possível confirmar a autoria.')
  }
  if(onDemandRating(v.original_label)==='neutral'){

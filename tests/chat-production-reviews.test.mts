@@ -9,13 +9,13 @@ import {qualitativeDisplayStatus} from '../src/lib/qualitative-display.ts'
 const own='97f0071d-ae22-4d90-8c4d-1545e00b4a7d',other='24e897bb-80c4-4710-be3f-b5a71efabe41'
 const source=readFileSync(new URL('../src/app/api/clickdesk/my-reviews/route.ts',import.meta.url),'utf8')
 const compiled=ts.transpileModule(source.replace(/^import[^\r\n]*\r?\n/gm,'').replace(/export /g,''),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}}).outputText
-function harness({environment='producao',capture=true,management=false,emptyTranscript=false,emptyDetail=false}={}) {
+function harness({environment='producao',capture=true,management=false,emptyTranscript=false,emptyDetail=false,pendingReason='',pendingTicket='100',withoutLedger=false}={}) {
   let fetches=0,queries=0,priorities=0
   const rows=[{ticket_id:'100',ticket_number:'111',rated_at:'2026-11-04T15:00:00Z',sentiment:'positive',original_label:'Ótimo',analyst_id:own},{ticket_id:'101',ticket_number:'112',rated_at:'2026-11-05T15:00:00Z',sentiment:'negative',original_label:'Neutro',analyst_id:own},{ticket_id:'102',ticket_number:'113',rated_at:'2026-11-06T15:00:00Z',sentiment:'negative',original_label:'Ruim',analyst_id:other}]
   const db={rpc:async()=>({data:capture?[{}]:[],error:null}),from:(name:string)=>{
     queries++;const filters:Record<string,unknown>={}
     const chain={select(){return chain},eq(key:string,value:unknown){filters[key]=value;return chain},in(){return chain},order(){return chain},range(){return chain},async maybeSingle(){const row=rows.find(row=>row.analyst_id===filters.analyst_id&&row.ticket_id===filters.ticket_id);return {data:row?{...row,source_hash:'a'.repeat(64)}:null,error:null}},then(resolve:(r:unknown)=>unknown){
-      const data=name==='clickdesk_official_period_votes'?rows.filter(row=>row.analyst_id===filters.analyst_id):name==='clickdesk_final_ticket_ledger'?[{ticket_id:'100'}]:[]
+      const data=name==='clickdesk_official_period_votes'?rows.filter(row=>row.analyst_id===filters.analyst_id):name==='clickdesk_final_ticket_ledger'?(withoutLedger?[]:[{ticket_id:'100'}]):name==='clickdesk_final_ticket_pending'&&pendingReason?[{ticket_id:pendingTicket,reason:pendingReason}]:[]
       return Promise.resolve({data,error:null}).then(resolve)
     }};return chain
   }}
@@ -36,6 +36,13 @@ test('avaliações próprias sem ledger permitem solicitar verificação antes d
   assert.deepEqual(data.items.map((item:{ticket_id:string})=>item.ticket_id),['100','101'])
   assert.equal(data.items[0].can_analyze,true);assert.equal(data.items[1].can_analyze,true)
   assert.equal(h.stats().fetches,0)
+})
+test('permite somente pedir verificação para pendência específica sem ledger e fora dos neutros',async()=>{
+ const get=async(options:Parameters<typeof harness>[0])=>(await (await harness(options).run()).json()).items
+ assert.equal((await get({pendingReason:'rated_attribution_unverified',withoutLedger:true}))[0].can_analyze,true)
+ assert.equal((await get({pendingReason:'history_incomplete',withoutLedger:true}))[0].can_analyze,false)
+ assert.equal((await get({pendingReason:'rated_attribution_unverified'}))[0].can_analyze,false)
+ assert.equal((await get({pendingReason:'rated_attribution_unverified',pendingTicket:'101',withoutLedger:true}))[1].can_analyze,false)
 })
 test('outro analista e ambiente de homologação são recusados antes de consultar tickets',async()=>{
   const h=harness();assert.equal((await h.run('&analyst_id='+other)).status,403);assert.equal(h.stats().queries,0)
