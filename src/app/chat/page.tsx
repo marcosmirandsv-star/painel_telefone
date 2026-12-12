@@ -11652,7 +11652,8 @@ function buildLinePath(points: ChartPoint[], comparisonValues: number[] = []) {
     .map((point, index) => {
       const { x, y } = getPointPosition(point.value, index, points, comparisonValues)
       const previous=points[index-1]
-      const gap=point.month && previous?.month && ((Number(point.month.slice(0,4))*12+Number(point.month.slice(5,7)))-(Number(previous.month.slice(0,4))*12+Number(previous.month.slice(5,7)))!==1
+      const monthIndex = (month: string) => Number(month.slice(0,4))*12 + Number(month.slice(5,7))
+      const gap = Boolean(point.month && previous?.month && monthIndex(point.month) - monthIndex(previous.month) !== 1)
       return `${index === 0 || gap ? 'M' : 'L'} ${x} ${y}`
     })
     .join(' ')
