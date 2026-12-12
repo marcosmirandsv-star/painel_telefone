@@ -1592,6 +1592,21 @@ function QualitativeValidationActions({
 
 function ChatMetricHelp({text}:{text:string}){return <details className="relative ml-1 inline-block align-middle"><summary className="cursor-pointer list-none text-xs text-cyan-300" aria-label="Entender indicador">ⓘ</summary><p className="absolute left-0 top-5 z-20 w-64 rounded-lg border border-white/10 bg-slate-950 p-3 text-xs font-normal leading-5 text-slate-300 shadow-xl">{text}</p></details>}
 
+function ChatVisualLoading({ label }: { label: string }) {
+  return (
+    <div className="chat-visual-loading mt-5 rounded-xl border border-white/10 bg-slate-900 p-4" role="status">
+      <p className="text-sm text-slate-300">{label}</p>
+      <div className="chat-loading-grid mt-3 grid gap-3 md:grid-cols-3" aria-hidden="true">
+        {[0, 1, 2].map((index) => (
+          <div key={index} className="chat-loading-tile">
+            <span /><span /><span />
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 function ChatSharedPerformanceSummary({ metric, csatGoal, dailyAvailable = true, resolvedBasis = false }: {
   metric: ClickDeskPersistedAggregate & { today?: ClickDeskPersistedAggregate } | null
   csatGoal: number
@@ -2126,9 +2141,7 @@ function ChatAnalystPortal({
         </div>
 
         {loading && (
-          <p className="mt-5 rounded-lg bg-slate-900 p-4 text-sm text-slate-300">
-            Carregando seus indicadores...
-          </p>
+          <ChatVisualLoading label="Carregando seus indicadores..." />
         )}
         {metrics?.erro && (
           <p className="mt-5 rounded-lg border border-amber-300/20 bg-amber-300/5 p-4 text-sm text-amber-100">
@@ -2149,7 +2162,7 @@ function ChatAnalystPortal({
             </p></details>
             <ChatSharedPerformanceSummary metric={accumulated} csatGoal={csatGoal} resolvedBasis={isOfficialClickDeskSource(metrics?.source) && monthStart>='2026-11-01'} dailyAvailable={clickDeskDailyAvailable(metrics) && monthStart<=clickDeskPublicationDay() && monthEnd>=clickDeskPublicationDay()} />
 
-            <div id="meu-ranking" className="scroll-mt-24">
+            <div id="meu-ranking" className="chat-individual-ranking scroll-mt-24">
               {!podiumContext && <p className="mt-5 text-sm text-slate-400" role="status">Meu ranking: comparação do time aguardando a conferência deste período.</p>}
             {podiumContext && podiumCriteria && (
               <div className="mt-5 rounded-xl border border-cyan-400/15 bg-slate-950/35 p-4">
@@ -2158,7 +2171,7 @@ function ChatAnalystPortal({
                     <p className="text-xs font-semibold uppercase tracking-[0.14em] text-cyan-300">
                       Meu ranking · {isOnPodium ? 'Pódio do período' : 'Posição no time'}
                     </p>
-                    <h4 className="mt-1 text-xl font-bold text-slate-100">
+                    <h4 className="chat-ranking-position mt-1 text-xl font-bold text-slate-100">
                       {podiumContext.position ? `${podiumContext.position}º de ${podiumContext.total_ranked}` : '—'}
                     </h4>
                     <p className={`mt-1 text-sm ${podiumContext.eligible ? 'text-emerald-300' : 'text-amber-200'}`}>
@@ -8724,20 +8737,20 @@ function ChatModuleDashboard({
           )}
         </div>
 
-        <div className="mt-5 grid gap-4 md:grid-cols-3">
+        <div className="chat-recognition-grid mt-5 grid gap-4 md:grid-cols-3">
           {[0, 1, 2].map((index) => {
             const winner = chatReportPodium[index]
 
             return (
-              <div key={index} className="rounded-lg bg-slate-900 p-4">
-                <p className="text-sm text-slate-400">{index + 1}º lugar</p>
+              <div key={index} className="chat-recognition-card rounded-lg bg-slate-900 p-4" data-place={index + 1}>
+                <p className="chat-recognition-place text-sm text-slate-400">{index + 1}º lugar</p>
                 {winner ? (
                   <>
                     <div className="mt-3 flex items-center gap-3">
                       <AnalystAvatar name={getChatAnalystName(winner)} photoUrl={getChatAnalystPhoto(winner)} size="md" />
                       <p className="text-lg font-bold">{getChatAnalystName(winner)}</p>
                     </div>
-                    <p className="mt-2 text-sm text-slate-300">CSAT {formatChatPercent(winner.csat)} | {formatChatPercent(winner.review_percentage)} avaliações | {formatChatCount(winner.total_tickets)} atendimentos</p>
+                    <dl className="chat-recognition-metrics mt-3 text-sm text-slate-300"><div><dt>CSAT</dt><dd>{formatChatPercent(winner.csat)}</dd></div><div><dt>Avaliações</dt><dd>{formatChatPercent(winner.review_percentage)}</dd></div><div><dt>Atendimentos</dt><dd>{formatChatCount(winner.total_tickets)}</dd></div></dl>
                   </>
                 ) : (
                   <p className="mt-3 text-slate-400">Aguardando elegível</p>
@@ -11780,7 +11793,7 @@ function ChatProductionContent(){
  }catch(e){if(!cancelled)setError(e instanceof Error?e.message:'Chat indisponível.')}})();return()=>{cancelled=true;subscription.unsubscribe()}},[enabled,refresh])
  if(!enabled)return <main className="page-shell"><p>O novo Chat ainda não foi habilitado em produção.</p><Link href="/">Voltar à Central</Link></main>
  if(error)return <main className="page-shell"><p role="status">{error}</p><Link href="/">Voltar à Central</Link></main>
- if(!state)return <main className="page-shell"><p role="status">Carregando Chat...</p></main>
+ if(!state)return <main className="chat-app-root page-shell"><ChatVisualLoading label="Carregando Chat..." /></main>
  const analyst=state.analysts.find(a=>a.id===state.chatId)??null
  return (
   <main className="chat-app-root">

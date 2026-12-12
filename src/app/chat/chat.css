@@ -4104,3 +4104,60 @@
     scrollbar-color: #64748b transparent;
   }
 }
+
+/* Chat recognition and explicit loading states; no change to eligibility or data. */
+@media screen {
+  .chat-production-shell .chat-app-root .chat-ranking-position {
+    font-size: clamp(1.5rem, 2.4vw, 2rem);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.035em;
+  }
+  .chat-production-shell .chat-app-root .chat-recognition-card {
+    min-width: 0;
+    background: var(--chat-surface, #151e2e);
+    border: 1px solid var(--chat-border);
+    border-radius: 12px;
+  }
+  .chat-production-shell .chat-app-root .chat-recognition-place {
+    font-weight: 650;
+    color: #cbd5e1;
+  }
+  .chat-production-shell .chat-app-root .chat-recognition-card[data-place="1"] .chat-recognition-place { color: #fbbf24; }
+  .chat-production-shell .chat-app-root .chat-recognition-card[data-place="2"] .chat-recognition-place { color: #e2e8f0; }
+  .chat-production-shell .chat-app-root .chat-recognition-card[data-place="3"] .chat-recognition-place { color: #fdba74; }
+  .chat-production-shell .chat-app-root .chat-recognition-card .analyst-avatar {
+    flex-shrink: 0;
+  }
+  .chat-production-shell .chat-app-root .chat-recognition-metrics {
+    display: grid;
+    gap: 6px;
+    border-top: 1px solid var(--chat-border);
+    padding-top: 12px;
+  }
+  .chat-production-shell .chat-app-root .chat-recognition-metrics > div {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 4px 12px;
+  }
+  .chat-production-shell .chat-app-root .chat-recognition-metrics dt { color: var(--chat-muted, #a8b7ca); }
+  .chat-production-shell .chat-app-root .chat-recognition-metrics dd { font-weight: 650; font-variant-numeric: tabular-nums; }
+  .chat-production-shell .chat-app-root .chat-loading-tile {
+    display: grid;
+    gap: 12px;
+    min-height: 100px;
+    padding: 16px;
+    border: 1px solid var(--chat-border);
+    border-radius: 12px;
+    background: var(--chat-surface, #151e2e);
+  }
+  .chat-production-shell .chat-app-root .chat-loading-tile > span {
+    display: block;
+    height: 10px;
+    width: 60%;
+    border-radius: 4px;
+    background: #334155;
+  }
+  .chat-production-shell .chat-app-root .chat-loading-tile > span:nth-child(2) { width: 38%; height: 22px; }
+  .chat-production-shell .chat-app-root .chat-loading-tile > span:nth-child(3) { width: 78%; }
+}
