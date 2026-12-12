@@ -4021,3 +4021,50 @@
     outline-offset: 3px;
   }
 }
+
+/* Shared individual/management summary: presentation only, no derived data. */
+@media screen {
+  .chat-production-shell .chat-app-root .chat-summary-kpis {
+    align-items: stretch;
+  }
+  .chat-production-shell .chat-app-root .chat-summary-kpi {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    border-radius: 12px;
+    padding: clamp(16px, 1.5vw, 22px);
+  }
+  .chat-production-shell .chat-app-root .chat-summary-value {
+    font-size: clamp(1.65rem, 2vw, 2.05rem);
+    letter-spacing: -0.035em;
+    line-height: 1.2;
+  }
+  .chat-production-shell .chat-app-root .chat-summary-target {
+    white-space: nowrap;
+    flex-shrink: 0;
+    font-size: 0.72rem;
+    font-weight: 550;
+    color: #cbd5e1;
+  }
+  .chat-production-shell .chat-app-root .chat-summary-delta {
+    color: var(--chat-muted, #a8b7ca);
+    font-size: 0.82rem;
+    line-height: 1.5;
+    padding-bottom: 12px;
+  }
+  .chat-production-shell .chat-app-root .chat-summary-foot {
+    margin-top: auto;
+    min-height: 42px;
+    align-items: center;
+  }
+  .chat-production-shell .chat-app-root .chat-summary-foot :is(span, a).text-slate-500 {
+    color: var(--chat-muted, #a8b7ca);
+  }
+  .chat-production-shell .chat-app-root .chat-summary-kpi:has(.chat-summary-target) > div:first-child {
+    flex-wrap: wrap;
+    gap: 8px 12px;
+  }
+  .chat-production-shell .chat-app-root .chat-summary-kpi:not(:has(.chat-summary-target)) .chat-summary-foot {
+    margin-top: 16px;
+  }
+}

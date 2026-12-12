@@ -1618,13 +1618,13 @@ function ChatSharedPerformanceSummary({ metric, csatGoal, dailyAvailable = true,
                 Resumo do intervalo selecionado
               </p>
               {metric.csat_original!==undefined&&<details className="mt-2 text-xs text-slate-400"><summary className="cursor-pointer">CSAT original e ajustes</summary><p className="mt-2">Original: {metric.csat_original===null?'—':formatChatPercent(metric.csat_original)} · {metric.excluded_neutrals??0} neutro(s) externo(s) retirado(s) apenas do CSAT ajustado. As {metric.reviews} avaliações permanecem na participação; {metric.neutral_pending??0} neutro(s) aguardam revisão.</p></details>}
-              <div className="mt-3 grid gap-4 lg:grid-cols-3">
-                <div className="rounded-xl border border-white/10 bg-slate-950/40 p-5">
+              <div className="chat-summary-kpis mt-3 grid gap-4 lg:grid-cols-3">
+                <div className="chat-summary-kpi rounded-xl border border-white/10 bg-slate-950/40 p-5">
                   <p className="text-sm text-slate-400">{resolvedBasis ? 'Tickets resolvidos' : 'Atendimentos'} <ChatMetricHelp text={resolvedBasis ? "Total de Resolvidos no relatório ClickDesk, filtrado por este analista, pelas filas ERP/Fiscal e pelo intervalo selecionado." : "Volume de atendimentos conforme a metodologia do intervalo selecionado."} /></p>
-                  <strong className="mt-2 block text-3xl tabular-nums text-slate-100">
+                  <strong className="chat-summary-value mt-2 block text-3xl tabular-nums text-slate-100">
                     {formatChatCount(accumulated?.attendances ?? 0)}
                   </strong>
-                  <div className="mt-4 flex items-center justify-between gap-4 border-t border-white/10 pt-3 text-sm">
+                  <div className="chat-summary-foot mt-4 flex items-center justify-between gap-4 border-t border-white/10 pt-3 text-sm">
                     <span className="text-slate-500">{resolvedBasis ? 'Resolvidos hoje' : 'Atendimentos hoje'}</span>
                     <strong className="tabular-nums text-slate-200">
                       {dailyAvailable && today ? formatChatCount(today.attendances) : '—'}
@@ -1632,7 +1632,7 @@ function ChatSharedPerformanceSummary({ metric, csatGoal, dailyAvailable = true,
                   </div>
                 </div>
 
-                <div className={`rounded-xl border p-5 ${
+                <div className={`chat-summary-kpi rounded-xl border p-5 ${
                   csat === null
                     ? 'border-white/10 bg-slate-950/40'
                     : meetsCsat
@@ -1642,22 +1642,22 @@ function ChatSharedPerformanceSummary({ metric, csatGoal, dailyAvailable = true,
                   <div className="flex items-start justify-between gap-4">
                     <div>
                       <p className="text-sm text-slate-400">CSAT ajustado <ChatMetricHelp text="Positivas ÷ avaliações consideradas. Apenas neutros externos comprovados são retirados deste cálculo; as respostas originais são preservadas." /></p>
-                      <strong className="mt-2 block text-3xl tabular-nums text-slate-100">
+                      <strong className="chat-summary-value mt-2 block text-3xl tabular-nums text-slate-100">
                         {csat === null ? '—' : formatChatPercent(csat)}
                       </strong>
                     </div>
-                    <span className="rounded-md border border-white/10 px-2 py-1 text-xs text-slate-300">
+                    <span className="chat-summary-target rounded-md border border-white/10 px-2 py-1 text-xs text-slate-300">
                       Meta {formatChatPercent(csatGoal)}
                     </span>
                   </div>
-                  <p className="mt-3 text-sm leading-6 text-slate-400">
+                  <p className="chat-summary-delta mt-3 text-sm leading-6 text-slate-400">
                     {csat === null
                       ? 'Ainda sem avaliações suficientes para calcular o indicador.'
                       : diagnostic.csatDelta !== null && diagnostic.csatDelta >= 0
                         ? `${formatDelta(diagnostic.csatDelta, ' p.p.')} acima da meta.`
                         : `${formatDelta(Math.abs(diagnostic.csatDelta ?? 0), ' p.p.').replace('+', '')} abaixo da meta.`}
                   </p>
-                  <div className="mt-4 flex flex-wrap gap-4 border-t border-white/10 pt-3 text-sm">
+                  <div className="chat-summary-foot mt-4 flex flex-wrap gap-4 border-t border-white/10 pt-3 text-sm">
                     <a className="text-slate-500 hover:text-emerald-200" href="#minha-rotina">
                       Positivas <strong className="text-slate-200">{formatChatCount(accumulated?.positive_reviews ?? 0)}</strong>
                       <span className="ml-1 text-xs">ver tickets</span>
@@ -1669,7 +1669,7 @@ function ChatSharedPerformanceSummary({ metric, csatGoal, dailyAvailable = true,
                   </div>
                 </div>
 
-                <div className={`rounded-xl border p-5 ${
+                <div className={`chat-summary-kpi rounded-xl border p-5 ${
                   reviewPercentage === null
                     ? 'border-white/10 bg-slate-950/40'
                     : meetsReviews
@@ -1679,22 +1679,22 @@ function ChatSharedPerformanceSummary({ metric, csatGoal, dailyAvailable = true,
                   <div className="flex items-start justify-between gap-4">
                     <div>
                       <p className="text-sm text-slate-400">% de avaliações <ChatMetricHelp text="Avaliações recebidas ÷ atendimentos do período. Neutros externos continuam nesta quantidade; respostas podem se referir a atendimentos de dias anteriores." /></p>
-                      <strong className="mt-2 block text-3xl tabular-nums text-slate-100">
+                      <strong className="chat-summary-value mt-2 block text-3xl tabular-nums text-slate-100">
                         {reviewPercentage === null ? '—' : formatChatPercent(reviewPercentage)}
                       </strong>
                     </div>
-                    <span className="rounded-md border border-white/10 px-2 py-1 text-xs text-slate-300">
+                    <span className="chat-summary-target rounded-md border border-white/10 px-2 py-1 text-xs text-slate-300">
                       Meta {formatChatPercent(reviewGoal)}
                     </span>
                   </div>
-                  <p className="mt-3 text-sm leading-6 text-slate-400">
+                  <p className="chat-summary-delta mt-3 text-sm leading-6 text-slate-400">
                     {reviewPercentage === null
                       ? 'Ainda sem base para calcular participação nas avaliações.'
                       : diagnostic.reviewDelta !== null && diagnostic.reviewDelta >= 0
                         ? `${formatDelta(diagnostic.reviewDelta, ' p.p.')} acima da meta.`
                         : `${formatDelta(Math.abs(diagnostic.reviewDelta ?? 0), ' p.p.').replace('+', '')} abaixo da meta.`}
                   </p>
-                  <div className="mt-4 flex items-center justify-between gap-4 border-t border-white/10 pt-3 text-sm">
+                  <div className="chat-summary-foot mt-4 flex items-center justify-between gap-4 border-t border-white/10 pt-3 text-sm">
                     <span className="text-slate-500">Avaliações recebidas</span>
                     <strong className="tabular-nums text-slate-200">
                       {formatChatCount(accumulated?.reviews ?? 0)}
