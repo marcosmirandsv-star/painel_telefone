@@ -877,7 +877,9 @@ type ClickDeskHistoryPoint = {
   month: string
   label: string
   source: 'official' | 'live'
-  status: 'closed' | 'open'
+  status: 'closed' | 'open' | 'snapshot'
+  attendance_basis?: 'received' | 'resolved'
+  partial?: boolean
   closure_id: string | null
   closed_at: string | null
   team_id: string | null
@@ -908,6 +910,7 @@ type ClickDeskAnalystHistory = {
   current_month?: string
   points?: ClickDeskHistoryPoint[]
   official_months?: number
+  unavailable_months?: string[]
   live_month_included?: boolean
   erro?: string
 }
@@ -980,6 +983,8 @@ type ClickDeskClosurePreview = {
 type ChartPoint = {
   label: string
   value: number
+  month?: string
+  partial?: boolean
 }
 
 type ChatActiveTab = 'overview' | 'operation360' | 'neutralAudit' | 'prototype' | 'podium' | 'analysis' | 'reports' | 'import' | 'settings'
@@ -2086,7 +2091,9 @@ function ChatAnalystPortal({
     podiumContext.position !== null &&
     podiumContext.position <= 3
   const historyPoints=(history?.points??[]).filter(item=>item.month.slice(0,4)===monthKey.slice(0,4)&&(item.source==='official'||isOfficialClickDeskSource(item.metric_source)))
-  const evolutionPoints=historyPoints.flatMap(item=>{const value=item[evolutionMetric];return value!==null&&Number.isFinite(value)?[{label:item.label.replace(' de ','/'),value}]:[]})
+  const comparableHistory=historyPoints.filter(item=>item.month>='2026-11')
+  const octoberHistory=historyPoints.find(item=>item.month==='2026-10')
+  const evolutionPoints=comparableHistory.flatMap(item=>{const value=item[evolutionMetric];return value!==null&&Number.isFinite(value)?[{label:item.label.replace(' de ','/')+(item.partial?' *':''),value,month:item.month,partial:item.partial}]:[]})
   const evolutionLabel=evolutionMetric==='csat'?'CSAT mensal':evolutionMetric==='attendances'?'Atendimentos mensais':'Percentual de avaliações mensal'
   return (
     <div className="analyst-portal mt-6 space-y-5">
@@ -2267,8 +2274,10 @@ function ChatAnalystPortal({
             <option value="csat">CSAT</option><option value="attendances">Atendimentos</option><option value="review_percentage">% de avaliações</option>
           </select></label>
         </div>
-        <p className="section-subtitle">Competências ClickDesk disponíveis em {monthKey.slice(0,4)}. Mês em andamento é parcial; lacunas não representam zero.</p>
-        {history?.erro?<p role="status" className="mt-4 text-sm text-amber-100">{history.erro}</p>:loading?<p role="status" className="mt-4 text-sm text-slate-400">Consultando histórico...</p>:evolutionPoints.length>0?<div className="mt-4"><TrendLineChart key={evolutionMetric+':'+monthKey.slice(0,4)} label={evolutionLabel} points={evolutionPoints} suffix={evolutionMetric==='attendances'?'':'%'} goal={evolutionMetric==='review_percentage'?25:undefined} singlePointLabel="Apenas uma competência com dados disponíveis." latestPointLabel="Última competência disponível" highlightedPointLabel="Competência selecionada" /></div>:<EmptyState text="Ainda não há histórico oficial disponível para este indicador e ano."/>}
+        <p className="section-subtitle">Competências ClickDesk com base em resolvidos desde novembro, em {monthKey.slice(0,4)}. * Mês parcial; lacunas não representam zero.</p>
+        {history?.erro?<p role="status" className="mt-4 text-sm text-amber-100">{history.erro}</p>:loading?<p role="status" className="mt-4 text-sm text-slate-400">Consultando histórico...</p>:evolutionPoints.length>0?<div className="mt-4"><TrendLineChart key={evolutionMetric+':'+monthKey.slice(0,4)} label={evolutionLabel} points={evolutionPoints} suffix={evolutionMetric==='attendances'?'':'%'} goal={evolutionMetric==='review_percentage'?25:evolutionMetric==='csat'&&Number.isFinite(csatGoal)?csatGoal:undefined} singlePointLabel="Apenas uma competência com dados disponíveis." latestPointLabel="Última competência disponível" highlightedPointLabel="Competência selecionada" /></div>:<EmptyState text="Ainda não há histórico oficial disponível para este indicador e ano."/>}
+        {!loading && !history?.erro && history?.unavailable_months?.some(month=>month.startsWith(monthKey.slice(0,4))) && <p role="status" className="mt-3 text-xs text-slate-400">Competências sem captura individual confirmada: {history.unavailable_months.filter(month=>month.startsWith(monthKey.slice(0,4))).join(', ')}.</p>}
+        {!loading && octoberHistory && <details className="mt-4 rounded-lg border border-white/10 p-3 text-sm"><summary className="cursor-pointer">Outubro/2026 · transição de metodologia</summary><p className="mt-2 text-slate-400">Base de recebidos, não comparável diretamente aos resolvidos de novembro em diante.</p><p className="mt-2">CSAT: {octoberHistory.csat===null?'—':formatChatPercent(octoberHistory.csat)} · Recebidos: {formatChatCount(octoberHistory.attendances)} · Avaliações: {octoberHistory.review_percentage===null?'—':formatChatPercent(octoberHistory.review_percentage)}</p></details>}
       </section>
       <section id="meu-desenvolvimento" className="panel scroll-mt-24">
         <h3 className="text-xl font-bold">Meu desenvolvimento</h3>
@@ -5121,7 +5130,7 @@ function ChatModuleDashboard({
     return () => { active = false }
   }, [chat2SelectedPersistedAnalyst?.analyst_id, clickDeskPersistedMetrics?.period?.start, clickDeskPersistedMetrics?.period?.end])
 
-  const chat2HistoryPoints = clickDeskAnalystHistory?.points ?? []
+  const chat2HistoryPoints = (clickDeskAnalystHistory?.points ?? []).filter(item=>item.month>='2026-11' && (item.source==='official'||isOfficialClickDeskSource(item.metric_source)))
   const chat2DailyMap = new Map(
     (chat2SelectedPersistedAnalyst?.daily ?? []).map((item) => [item.date, item]),
   )
@@ -6885,9 +6894,10 @@ function ChatModuleDashboard({
                   {chat2HistoryPoints.length > 1 && <div className="grid gap-4 lg:grid-cols-3">
                     <TrendLineChart
                       label="CSAT mensal"
-                      points={chat2HistoryPoints.map((item) => ({
-                        label: item.label.replace(' de ', '/'),
-                        value: item.csat ?? 0,
+                      points={chat2HistoryPoints.filter(item=>item.csat!==null).map((item) => ({
+                        label: item.label.replace(' de ', '/')+(item.partial?' *':''),
+                        month:item.month,partial:item.partial,
+                        value: item.csat!,
                       }))}
                       suffix="%"
                       singlePointLabel="Apenas uma competência disponível no histórico."
@@ -6896,9 +6906,10 @@ function ChatModuleDashboard({
                     />
                     <TrendLineChart
                       label="% de avaliações mensal"
-                      points={chat2HistoryPoints.map((item) => ({
-                        label: item.label.replace(' de ', '/'),
-                        value: item.review_percentage ?? 0,
+                      points={chat2HistoryPoints.filter(item=>item.review_percentage!==null).map((item) => ({
+                        label: item.label.replace(' de ', '/')+(item.partial?' *':''),
+                        month:item.month,partial:item.partial,
+                        value: item.review_percentage!,
                       }))}
                       suffix="%"
                       goal={25}
@@ -6910,7 +6921,8 @@ function ChatModuleDashboard({
                     <TrendLineChart
                       label="Atendimentos mensais"
                       points={chat2HistoryPoints.map((item) => ({
-                        label: item.label.replace(' de ', '/'),
+                        label: item.label.replace(' de ', '/')+(item.partial?' *':''),
+                        month:item.month,partial:item.partial,
                         value: item.attendances,
                       }))}
                       singlePointLabel="Apenas uma competência disponível no histórico."
@@ -6936,7 +6948,7 @@ function ChatModuleDashboard({
                                     : 'border-cyan-400/20 bg-cyan-400/5 text-cyan-200'
                                 }`}
                               >
-                                {item.source === 'official' ? 'Oficial' : 'Em andamento'}
+                                {item.source === 'official' ? 'Oficial' : item.status==='snapshot'?'Captura mensal':'Em andamento'}
                               </span>
                             </div>
                             <p className="mt-1 text-xs text-slate-500">
@@ -9902,12 +9914,12 @@ function TrendLineChart({
   highlightedPointLabel?: string
 }) {
   const [activeIndex, setActiveIndex] = useState<number | null>(null)
-  const comparisonValues = goal === undefined ? [] : [goal]
+  const comparisonValues = [...(suffix==='%'?[0,100]:[0]), ...(goal===undefined?[]:[goal])]
   const path = buildLinePath(points, comparisonValues)
   const first = points.at(0)?.value ?? 0
   const latest = points.at(-1)?.value ?? 0
   const delta = round(latest - first)
-  const hasComparison = points.length > 1
+  const hasComparison = points.length > 1 && !points.at(-1)?.partial && !points.at(0)?.partial
   const highlightedPoint = activeIndex === null ? points.at(-1) : points[activeIndex]
 
   return (
@@ -9921,10 +9933,10 @@ function TrendLineChart({
           <p className="mt-2 text-xs leading-5 text-slate-400">
             {hasComparison
               ? `De ${first}${suffix} para ${latest}${suffix} · ${delta > 0 ? '+' : ''}${delta}${suffix === '%' ? ' p.p.' : ''}`
-              : singlePointLabel}
+              : points.length>1 && points.at(-1)?.partial ? 'Última competência parcial; comparação de fechamento indisponível.' : singlePointLabel}
           </p>
         </div>
-        {highlightedPoint && (
+        {highlightedPoint && activeIndex !== null && (
           <div className="rounded-md border border-cyan-300/20 bg-cyan-300/5 px-3 py-2 text-right">
             <p className="text-xs text-slate-400">{activeIndex === null ? latestPointLabel : highlightedPointLabel}</p>
             <p className="mt-1 text-sm font-semibold text-cyan-200">
@@ -9950,6 +9962,7 @@ function TrendLineChart({
           <title>{label}</title>
           <path d="M20 110 H310" stroke="rgb(51 65 85)" strokeWidth="1" />
           <path d="M20 15 V110" stroke="rgb(51 65 85)" strokeWidth="1" />
+          {suffix==='%' && [0,25,50,75,100].map(tick=><g key={tick}><path d={`M20 ${getPointPosition(tick,0,points,comparisonValues).y} H310`} stroke="rgb(51 65 85)" strokeWidth="0.5"/><text x="17" y={getPointPosition(tick,0,points,comparisonValues).y+3} textAnchor="end" fontSize="6" fill="rgb(148 163 184)">{tick}%</text></g>)}
           {goal !== undefined && (
             <>
               <path
@@ -11638,7 +11651,10 @@ function buildLinePath(points: ChartPoint[], comparisonValues: number[] = []) {
   return points
     .map((point, index) => {
       const { x, y } = getPointPosition(point.value, index, points, comparisonValues)
-      return `${index === 0 ? 'M' : 'L'} ${x} ${y}`
+      const previous=points[index-1]
+      const monthIndex = (month: string) => Number(month.slice(0,4))*12 + Number(month.slice(5,7))
+      const gap = Boolean(point.month && previous?.month && monthIndex(point.month) - monthIndex(previous.month) !== 1)
+      return `${index === 0 || gap ? 'M' : 'L'} ${x} ${y}`
     })
     .join(' ')
 }

@@ -1,7 +1,7 @@
 name: Chat analyst panel regression
 on:
   push:
-    branches: [fix/chat-analyst-panel-simplification, fix/chat-analyst-ticket-feedback, fix/vision360-transient-provider-retry, fix/vision360-regular-queue, fix/vision360-bounded-dispatch, fix/vision360-professional-comparison, fix/vision360-current-rated-reconciliation, fix/vision360-reconcile-source-diagnostics, fix/analyst-ticket-unified-reading, fix/vision360-late-rating-date, fix/vision360-dispatch-budget, fix/vision360-controlled-recovery, fix/vision360-professional-feedback-pilot, fix/vision360-professional-regular, fix/vision360-verified-conversation-cache]
+    branches: [fix/chat-analyst-panel-simplification, fix/chat-analyst-ticket-feedback, fix/vision360-transient-provider-retry, fix/vision360-regular-queue, fix/vision360-bounded-dispatch, fix/vision360-professional-comparison, fix/vision360-current-rated-reconciliation, fix/vision360-reconcile-source-diagnostics, fix/analyst-ticket-unified-reading, fix/vision360-late-rating-date, fix/vision360-dispatch-budget, fix/vision360-controlled-recovery, fix/vision360-professional-feedback-pilot, fix/vision360-professional-regular, fix/vision360-verified-conversation-cache, fix/chat-history-snapshots-20261212]
 permissions:
   contents: read
 jobs:

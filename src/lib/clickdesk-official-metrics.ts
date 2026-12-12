@@ -43,7 +43,7 @@ type OfficialPeriodMetric = {
 type OfficialResult={rows:OfficialDailyMetricRow[];dailyRows:OfficialDailyMetricRow[]|null;coverage:{complete:boolean;verified_at:string|null;entries:never[]};admin:SupabaseClient;excludedInactive:number;lastReconciledAt:string|null;metricSource:'clickdesk_official_period_metrics'|'clickdesk_event_receipts'}
 export async function loadOfficialPeriodRows(
   admin: SupabaseClient,
-  filters: {start:string;end:string;analystId?:string|null;teamId?:string|null},
+  filters: {start:string;end:string;analystId?:string|null;teamId?:string|null;readOnlySnapshot?:boolean},
 ):Promise<OfficialResult|null> {
   let official = await admin
     .rpc('get_scoped_clickdesk_official_period_metrics', {
@@ -67,7 +67,7 @@ export async function loadOfficialPeriodRows(
     Boolean(official.data?.some((metric: OfficialPeriodMetric) =>
       !Number.isFinite(Date.parse(metric.captured_at)) ||
       Date.now() - Date.parse(metric.captured_at) >= 30 * 60 * 1000))
-  if (!official.error && (shouldRequestMissing || shouldRefreshCurrent)) {
+  if (!filters.readOnlySnapshot && !official.error && (shouldRequestMissing || shouldRefreshCurrent)) {
     const requested=await admin.rpc('request_clickdesk_official_period',{p_start:filters.start,p_end:filters.end})
     if(requested.error)throw new ApiError(503,'Não foi possível solicitar a captura deste intervalo do ClickDesk.')
     // Capture runs durably in the background; a read never waits for publication.
@@ -84,6 +84,7 @@ export async function loadOfficialPeriodRows(
     throw new ApiError(503, 'A fotografia oficial do ClickDesk não está disponível.')
   }
   if (!official.data?.length) {
+    if (filters.readOnlySnapshot) return null
     // A day/week can reuse only daily captures reconciled with the same scoped monthly source.
     if (canUseReconciledMonthlyDaily) {
       const anchor=await loadOfficialPeriodRows(admin,{...filters,start:monthStart,end:monthEnd})
@@ -148,7 +149,7 @@ export async function loadOfficialPeriodRows(
     .sort()
     .at(-1) ?? null
 
-  const daily = await admin.rpc('get_scoped_clickdesk_official_daily_metrics', {p_start:filters.start,p_end:filters.end})
+  const daily = filters.readOnlySnapshot ? {data:[],error:null} : await admin.rpc('get_scoped_clickdesk_official_daily_metrics', {p_start:filters.start,p_end:filters.end})
   const candidates:OfficialDailyMetricRow[] = daily.error ? [] : (daily.data ?? []).flatMap((metric:OfficialPeriodMetric & {occurred_date:string})=>{
     const person=rows.find(row=>row.assignee_name===metric.source_owner_name)
     return person ? [{...person,...counts(metric.source_owner_key,metric.occurred_date,metric.occurred_date),occurred_date:metric.occurred_date,attendances:Number(metric.attendances),positive_reviews:Number(metric.positive_reviews),negative_reviews:Number(metric.negative_reviews),reviews:Number(metric.positive_reviews)+Number(metric.negative_reviews)}] : []
