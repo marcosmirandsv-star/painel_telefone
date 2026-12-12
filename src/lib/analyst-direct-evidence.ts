@@ -7,7 +7,12 @@ type Rating={ticket_id:string;analyst_id:string;team_id:string;original_label:st
 export function proveAnalystDirectEvidence(input:{rating:Rating;people:Person[];history:{ticket:Record<string,unknown>;messages:unknown[];events:unknown[];complete:boolean};last:Record<string,unknown>}){
  const {rating,people,history,last}=input
  const original=object(history.ticket.satisfaction),latest=object(last.satisfaction)
- const cutoff=Date.parse(text(original.rated_at)),official=Date.parse(rating.rated_at)
+ const official=Date.parse(rating.rated_at)
+ const matchHistory=(s:Record<string,unknown>)=>Array.isArray(s.history)?s.history.map(object).filter(h=>Number.isFinite(official)&&Math.floor(Date.parse(text(h.rated_at))/60000)===Math.floor(official/60000)&&text(h.label)===rating.original_label&&text(h.sentiment)===rating.sentiment):[]
+ const historyFirst=matchHistory(original),historyLast=matchHistory(latest)
+ const sameHistory=historyFirst.length===1&&historyLast.length===1&&JSON.stringify(historyFirst[0])===JSON.stringify(historyLast[0])
+ const historicalRating=sameHistory?historyFirst[0]:null
+ const cutoff=Date.parse(text(historicalRating?.rated_at||original.rated_at))
  const closed=(v:unknown)=>['closed','resolved','solved','fechado','resolvido'].includes(text(v).toLowerCase())
  const open=(v:unknown)=>['open','opened','aberto','pending','pendente','waiting','aguardando','new','novo','in_progress','em atendimento'].includes(text(v).toLowerCase())
  const at=(v:unknown)=>Date.parse(text(object(v).created_at||object(v).timestamp))
@@ -16,12 +21,13 @@ export function proveAnalystDirectEvidence(input:{rating:Rating;people:Person[];
  const statusEvents=history.events.map(object).filter(e=>e.field==='status')
  const before=statusEvents.filter(e=>at(e)<cutoff).sort((a,b)=>at(b)-at(a))
  const end=before[0]
- const historical=Number.isFinite(cutoff)&&Math.floor(cutoff/60000)===Math.floor(official/60000)&&original.rated_at===latest.rated_at&&history.ticket.updated_at===last.updated_at&&end&&closed(end.new??end.to)&&open(end.old??end.from)&&statusEvents.some(e=>at(e)>cutoff&&closed(e.old??e.from)&&open(e.new??e.to))
+ const historical=Number.isFinite(cutoff)&&sameHistory&&history.ticket.updated_at===last.updated_at&&end&&closed(end.new??end.to)&&open(end.old??end.from)&&statusEvents.some(e=>at(e)>cutoff&&closed(e.old??e.from)&&open(e.new??e.to))
  if(historical&&rating.original_label!=='Neutro'){
   if(statusEvents.some(e=>!Number.isFinite(at(e)))||history.messages.some(e=>!Number.isFinite(at(e)))||statusEvents.filter(e=>at(e)===at(end)).length!==1)return {ok:false as const,reason:'cycle_ambiguous'}
   const messages=history.messages.filter(m=>at(m)<cutoff),events=history.events.filter(e=>at(e)<cutoff)
   const closedAt=new Date(at(end)).toISOString()
-  const first={...history.ticket,status:'closed',closed_at:closedAt},final={...last,status:'closed',closed_at:closedAt}
+  const cycleSatisfaction={...historicalRating,history:[historicalRating]}
+  const first={...history.ticket,status:'closed',closed_at:closedAt,satisfaction:cycleSatisfaction},final={...last,status:'closed',closed_at:closedAt,satisfaction:cycleSatisfaction}
   const owner=finalHumanTicket(rating.ticket_id,messages,events,first,people,history.complete)
   const ids=(rows:unknown)=>Array.isArray(rows)?rows.map(x=>text(object(x).id)).sort():[]
   const all=ids(history.messages)
@@ -40,3 +46,4 @@ export function proveAnalystDirectEvidence(input:{rating:Rating;people:Person[];
  if(!proof.ok)return {ok:false as const,reason:proof.reason}
  return {ok:true as const,owner,proof,historicalCycle:false}
 }
+
