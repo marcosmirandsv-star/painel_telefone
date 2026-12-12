@@ -4068,3 +4068,39 @@
     margin-top: 16px;
   }
 }
+
+/* Chat charts and historical tables: preserve geometry, scales and data. */
+@media screen {
+  .chat-production-shell .chat-app-root :is(.verified-daily-wrap, .chat-daily-empty, .chat-history-table-scroll) {
+    background: var(--chat-surface, #151e2e);
+    border-color: var(--chat-border);
+    box-shadow: none;
+  }
+  .chat-production-shell .chat-app-root :is(.verified-daily-chart, .chat-daily-empty-canvas) {
+    background: var(--chat-canvas, #0b1120);
+    border-color: var(--chat-border);
+  }
+  .chat-production-shell .chat-app-root :is(.verified-daily-axis, .verified-daily-day, .verified-daily-foot, .chat-monthly-volume-hint, .chat-daily-empty-foot) {
+    color: var(--chat-muted, #a8b7ca);
+    font-variant-numeric: tabular-nums;
+  }
+  .chat-production-shell .chat-app-root .verified-daily-bar-fill {
+    background: #22d3ee;
+  }
+  .chat-production-shell .chat-app-root .verified-daily-day:is(:hover, :focus-visible) .verified-daily-bar-fill {
+    background: #a5f3fc;
+  }
+  .chat-production-shell .chat-app-root .chat-history-comparison-table thead {
+    background: #1b293c;
+    color: #dbe5f1;
+  }
+  .chat-production-shell .chat-app-root .chat-history-comparison-table tbody tr:nth-child(even) {
+    background: rgb(148 163 184 / 0.035);
+  }
+  .chat-production-shell .chat-app-root .chat-history-comparison-table tbody tr:is(:hover, :focus-within) {
+    background: rgb(148 163 184 / 0.09);
+  }
+  .chat-production-shell .chat-app-root :is(.chat-history-table-scroll, .verified-daily-chart-scroll, .chat-monthly-volume-viewport) {
+    scrollbar-color: #64748b transparent;
+  }
+}
