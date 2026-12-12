@@ -105,7 +105,7 @@ function RequestedReadingPanel({start,end,ticketId}:{start:string;end:string;tic
   {!reading&&<button type="button" className="small-button" disabled={loading} onClick={()=>void analyze()}>{loading?'Analisando atendimento...':'Analisar com IA'}</button>}
   {message&&<p role="status" className="mt-2 text-amber-100">{message}</p>}
   {reading&&<div className="space-y-3 rounded-lg border border-white/10 p-3">
-   {(reading.context||feedback?.context?.text)&&<section className="space-y-1"><h5 className="font-semibold text-slate-100">Contexto</h5><p>{reading.context||feedback?.context?.text}</p>{reading.category!=='neutral'&&<ReadingEvidenceDetails items={feedback?.context?.evidence}/>}</section>
+   {(reading.context||feedback?.context?.text)&&<section className="space-y-1"><h5 className="font-semibold text-slate-100">Contexto</h5><p>{reading.context||feedback?.context?.text}</p>{reading.category!=='neutral'&&<ReadingEvidenceDetails items={feedback?.context?.evidence}/>}</section>}
    {reading.cause&&<p><strong>Causa identificada: </strong>{reading.cause}</p>}
    {reading.responsibility&&<p><strong>Participação do analista: </strong>{reading.responsibility}</p>}
    {reading.opinion&&<p>{reading.opinion}</p>}
