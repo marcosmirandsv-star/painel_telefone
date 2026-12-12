@@ -20,5 +20,6 @@ export async function verifyAnalystDirectSource(rating:Rating,people:Person[]){
  if(text(last.id)!==rating.ticket_id)return {ok:false as const,reason:'ticket_mismatch'}
  const verified=proveAnalystDirectEvidence({rating,people,history,last})
  if(!verified.ok)return verified
- return {...verified,structuredSource:()=>{const source=verifiedAnalystStructuredSource(history.ticket,last,history.messages,rating.ticket_id);if(!verified.historicalCycle)return source;const messages=source.messages.filter(m=>Date.parse(m.createdAt)<Date.parse(verified.proof.cutoff));return {...source,messages,transcript:JSON.stringify(messages)}}}
+ return {...verified,structuredSource:()=>{const source=verifiedAnalystStructuredSource(history.ticket,last,history.messages,rating.ticket_id);if(!verified.historicalCycle)return source;const start=verified.cycleStart?Date.parse(verified.cycleStart):null;const messages=source.messages.filter(m=>Date.parse(m.createdAt)<Date.parse(verified.proof.cutoff)&&(start===null||Date.parse(m.createdAt)>=start));return {...source,messages,transcript:JSON.stringify(messages)}}}
 }
+
